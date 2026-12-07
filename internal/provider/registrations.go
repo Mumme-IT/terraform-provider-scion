@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/experiments"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/health"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/lookups"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
@@ -18,6 +19,8 @@ import (
 
 func (*scionProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
+		experiments.NewAdminDataSource,
+		experiments.NewDataSource,
 		health.NewAdminHealthDataSource,
 		health.NewHubReadinessDataSource,
 		health.NewOIDCDiscoveryDataSource,
@@ -34,7 +37,9 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 }
 
 func (*scionProvider) Resources(context.Context) []func() resource.Resource {
-	return nil
+	return []func() resource.Resource{
+		experiments.NewOverrideResource,
+	}
 }
 
 func (*scionProvider) Actions(context.Context) []func() action.Action {
