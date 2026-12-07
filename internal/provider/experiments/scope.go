@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 
@@ -19,17 +20,39 @@ type overrideBinding struct {
 
 var principalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-func resolveBinding(ctx context.Context, client *hub.Client, prior *overrideBinding) (overrideBinding, error) {
-	if prior != nil && (prior.HubFingerprint.ValueString() == "" || prior.PrincipalFingerprint.ValueString() == "") {
-		return overrideBinding{}, errors.New("the state has no verified Hub and principal binding; verify the original Hub, principal, and override before removing the state entry and re-importing hub/name")
+func (b overrideBinding) validate() error {
+	if b.HubFingerprint.ValueString() == "" || b.PrincipalFingerprint.ValueString() == "" {
+		return errors.New("the state has no verified Hub and principal binding; verify the original Hub, principal, and override before removing the state entry and re-importing hub/name")
 	}
+	return nil
+}
+
+func endpointFingerprint(client *hub.Client) types.String {
+	return types.StringValue(client.EndpointFingerprint())
+}
+
+func verifyEndpoint(client *hub.Client, expected types.String, source string) error {
 	if client == nil {
+		return errors.New("configure the Scion provider before verifying the experiment override scope")
+	}
+	if !expected.Equal(endpointFingerprint(client)) {
+		return fmt.Errorf("the configured Hub endpoint differs from the one recorded in %s", source)
+	}
+	return nil
+}
+
+func resolveBinding(ctx context.Context, client *hub.Client, prior *overrideBinding) (overrideBinding, error) {
+	if prior != nil {
+		if err := prior.validate(); err != nil {
+			return overrideBinding{}, err
+		}
+		if err := verifyEndpoint(client, prior.HubFingerprint, "state"); err != nil {
+			return overrideBinding{}, err
+		}
+	} else if client == nil {
 		return overrideBinding{}, errors.New("configure the Scion provider before verifying the experiment override scope")
 	}
-	current := overrideBinding{HubFingerprint: types.StringValue(client.EndpointFingerprint())}
-	if prior != nil && !prior.HubFingerprint.Equal(current.HubFingerprint) {
-		return overrideBinding{}, errors.New("the configured Hub endpoint differs from the one recorded in state")
-	}
+	current := overrideBinding{HubFingerprint: endpointFingerprint(client)}
 
 	var caller struct {
 		ID         string `json:"id"`

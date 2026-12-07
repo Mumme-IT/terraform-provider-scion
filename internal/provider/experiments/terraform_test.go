@@ -91,7 +91,7 @@ func TestTerraformOverrideScope(t *testing.T) {
 	if err != nil {
 		t.Skip("terraform is not installed")
 	}
-	first, second := startOverrideHub(t), startOverrideHub(t)
+	first, second := startOverrideHub(t, "false"), startOverrideHub(t, "false")
 	f := newTerraformFixture(t, bin, first, second)
 
 	f.config("primary", false)
@@ -145,18 +145,41 @@ func TestTerraformOverrideScope(t *testing.T) {
 	second.assertRequests(t, 0, 0)
 }
 
+func TestTerraformOverrideReplacementPinsEndpoint(t *testing.T) {
+	bin, err := exec.LookPath("terraform")
+	if err != nil {
+		t.Skip("terraform is not installed")
+	}
+	first, second := startOverrideHub(t, "false"), startOverrideHub(t, "null")
+	f := newTerraformFixture(t, bin, first, second)
+	f.config("primary", true)
+	f.run("", "import", overrideAddress, testID)
+
+	f.run("", "plan", "-refresh=false", "-replace="+overrideAddress, "-out=replace.tfplan")
+	first.assertRequests(t, 2, 0)
+
+	t.Setenv(fixtureEndpointEnv, second.server.URL)
+	// Terraform can reject the pinned value during final planning, before Create.
+	f.run("invalid new value for .hub_fingerprint", "apply", "replace.tfplan")
+	second.assertNoRequests(t)
+
+	f.run("Hub endpoint differs", "plan", "-refresh=false", "-replace="+overrideAddress)
+	second.assertNoRequests(t)
+}
+
 type overrideHub struct {
 	server   *httptest.Server
 	mu       sync.Mutex
+	requests int
 	reads    int
 	writes   int
 	revision int64
 	value    string
 }
 
-func startOverrideHub(t *testing.T) *overrideHub {
+func startOverrideHub(t *testing.T, value string) *overrideHub {
 	t.Helper()
-	h := &overrideHub{revision: 7, value: "false"}
+	h := &overrideHub{revision: 7, value: value}
 	h.server = httptest.NewTLSServer(h)
 	t.Cleanup(h.server.Close)
 	return h
@@ -165,6 +188,7 @@ func startOverrideHub(t *testing.T) *overrideHub {
 func (h *overrideHub) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.requests++
 	w.Header().Set("Content-Type", "application/json")
 	switch req.Method + " " + req.URL.RequestURI() {
 	case "GET " + authPath:
@@ -213,6 +237,16 @@ func (h *overrideHub) assertRequests(t *testing.T, reads, writes int) {
 	if h.reads != reads || h.writes != writes {
 		t.Fatalf("Hub %s received %d reads and %d writes; want %d reads and %d writes",
 			h.server.URL, h.reads, h.writes, reads, writes)
+	}
+}
+
+func (h *overrideHub) assertNoRequests(t *testing.T) {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.requests != 0 {
+		t.Fatalf("Hub %s received %d HTTP requests (%d experiment reads, %d writes); want no requests",
+			h.server.URL, h.requests, h.reads, h.writes)
 	}
 }
 
@@ -265,6 +299,9 @@ resource "scion_experiment_override" "managed" {
   provider = scion.%s
   name     = %q
   override = %t
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 `, f.second, alias, testName, override))
 }

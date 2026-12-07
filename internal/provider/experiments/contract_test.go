@@ -102,7 +102,7 @@ func TestOverrideLifecycle(t *testing.T) {
 	ctx := t.Context()
 
 	create := resource.CreateResponse{State: blank}
-	r.Create(ctx, resource.CreateRequest{Plan: overridePlan(t, blank, true)}, &create)
+	r.Create(ctx, resource.CreateRequest{Plan: overrideCreatePlan(t, r, blank)}, &create)
 	requireNoErrors(t, create.Diagnostics)
 	assertOverride(t, create.State, client, 6, true, true)
 
@@ -147,8 +147,31 @@ func TestOverrideCreateGuards(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r, blank := configuredResource(t, tlsFixture(t, append([]exchange{authGet()}, tt.steps...)...))
 			resp := resource.CreateResponse{State: blank}
-			r.Create(t.Context(), resource.CreateRequest{Plan: overridePlan(t, blank, true)}, &resp)
+			r.Create(t.Context(), resource.CreateRequest{Plan: overrideCreatePlan(t, r, blank)}, &resp)
 			requireError(t, resp.Diagnostics, tt.wantError, tt.wantDetails)
+			if !resp.State.Raw.Equal(blank.Raw) {
+				t.Fatal("failed create set resource state")
+			}
+		})
+	}
+}
+
+func TestOverrideCreateRequiresPlannedEndpoint(t *testing.T) {
+	first, second := tlsFixture(t), tlsFixture(t)
+	planner, blank := configuredResource(t, first)
+	creator, _ := configuredResource(t, second)
+	for _, tt := range []struct {
+		name string
+		plan tfsdk.Plan
+		want string
+	}{
+		{"missing fingerprint", overridePlan(t, blank, true), "plan has no verified Hub endpoint"},
+		{"different endpoint", overrideCreatePlan(t, planner, blank), "Hub endpoint differs"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := resource.CreateResponse{State: blank}
+			creator.Create(t.Context(), resource.CreateRequest{Plan: tt.plan}, &resp)
+			requireError(t, resp.Diagnostics, tt.want)
 			if !resp.State.Raw.Equal(blank.Raw) {
 				t.Fatal("failed create set resource state")
 			}
@@ -326,7 +349,7 @@ func TestOverrideRequiresProofOfPrincipal(t *testing.T) {
 			step := exchange{http.MethodGet, authPath, "", http.StatusOK, tt.reply}
 			r, blank := configuredResource(t, tlsFixture(t, step, step))
 			create := resource.CreateResponse{State: blank}
-			r.Create(t.Context(), resource.CreateRequest{Plan: overridePlan(t, blank, true)}, &create)
+			r.Create(t.Context(), resource.CreateRequest{Plan: overrideCreatePlan(t, r, blank)}, &create)
 			requireError(t, create.Diagnostics, "did not identify", "fixture-request")
 			imported := resource.ImportStateResponse{State: blank}
 			r.(resource.ResourceWithImportState).ImportState(t.Context(), resource.ImportStateRequest{ID: testID}, &imported)
@@ -526,6 +549,15 @@ func overridePlan(t *testing.T, blank tfsdk.State, value bool) tfsdk.Plan {
 		Default: types.BoolUnknown(), Enabled: types.BoolUnknown(), Revision: types.Int64Unknown(),
 	}))
 	return plan
+}
+
+func overrideCreatePlan(t *testing.T, r resource.Resource, blank tfsdk.State) tfsdk.Plan {
+	t.Helper()
+	plan := overridePlan(t, blank, true)
+	resp := resource.ModifyPlanResponse{Plan: plan}
+	r.(resource.ResourceWithModifyPlan).ModifyPlan(t.Context(), resource.ModifyPlanRequest{Plan: plan, State: blank}, &resp)
+	requireNoErrors(t, resp.Diagnostics)
+	return resp.Plan
 }
 
 func overrideState(t *testing.T, blank tfsdk.State, client *hub.Client, revision int64) tfsdk.State {

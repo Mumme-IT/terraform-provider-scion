@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -14,7 +15,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-const overrideIDPrefix = "hub/"
+const (
+	overrideIDPrefix       = "hub/"
+	overrideHubFingerprint = "hub_fingerprint"
+)
 
 // NewOverrideResource returns the per-name experiment override resource.
 func NewOverrideResource() resource.Resource {
@@ -28,6 +32,7 @@ type overrideResource struct {
 var (
 	_ resource.ResourceWithConfigure   = (*overrideResource)(nil)
 	_ resource.ResourceWithImportState = (*overrideResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*overrideResource)(nil)
 )
 
 type overrideModel struct {
@@ -49,10 +54,9 @@ func (*overrideResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 		Description: "Manages one explicit Hub experiment override. State is bound to the Hub endpoint and authenticated principal. Destroy restores that name's default. All overrides share an admin section revision, so concurrent writes can require a new plan.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, Description: "Override identity in the form hub/name."},
-			"hub_fingerprint": schema.StringAttribute{
-				Computed:      true,
-				Description:   "Fingerprint of the normalized Hub API endpoint.",
-				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			overrideHubFingerprint: schema.StringAttribute{
+				Computed:    true,
+				Description: "Fingerprint of the normalized Hub API endpoint.",
 			},
 			"principal_fingerprint": schema.StringAttribute{
 				Computed:      true,
@@ -85,6 +89,30 @@ func (r *overrideResource) Configure(_ context.Context, req resource.ConfigureRe
 	r.client = client
 }
 
+func (r *overrideResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if !req.State.Raw.IsNull() {
+		var prior overrideModel
+		resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if err := prior.overrideBinding.validate(); err != nil {
+			resp.Diagnostics.AddError("Cannot verify experiment override scope", err.Error())
+			return
+		}
+		if err := verifyEndpoint(r.client, prior.HubFingerprint, "state"); err != nil {
+			resp.Diagnostics.AddError("Cannot verify experiment override scope", err.Error())
+			return
+		}
+	}
+
+	// Terraform can plan a replacement with no prior state for the new instance.
+	// Pin the endpoint so its create cannot apply to another Hub.
+	if !req.Plan.Raw.IsNull() && r.client != nil {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(overrideHubFingerprint), endpointFingerprint(r.client))...)
+	}
+}
+
 func (r *overrideResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan overrideModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -93,6 +121,14 @@ func (r *overrideResource) Create(ctx context.Context, req resource.CreateReques
 	}
 	if err := plan.validateConfiguration(); err != nil {
 		resp.Diagnostics.AddError("Invalid experiment override", err.Error())
+		return
+	}
+	if plan.HubFingerprint.ValueString() == "" {
+		resp.Diagnostics.AddError("Cannot verify experiment override scope", "The plan has no verified Hub endpoint. Create a new plan with the intended Hub configured.")
+		return
+	}
+	if err := verifyEndpoint(r.client, plan.HubFingerprint, "the plan"); err != nil {
+		resp.Diagnostics.AddError("Cannot verify experiment override scope", err.Error())
 		return
 	}
 	binding, err := resolveBinding(ctx, r.client, nil)
