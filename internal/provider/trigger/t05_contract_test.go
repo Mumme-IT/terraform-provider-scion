@@ -571,14 +571,7 @@ func TestT05TriggerCreateRejections(t *testing.T) {
 			}[tc.Name]
 			if quota != "" {
 				t.Run("specific_quota_diagnostic", func(t *testing.T) {
-					// The pinned Hub distinguishes these limits by message. The
-					// client currently discards both without classification.
-					const current = "Hub POST request failed: HTTP 409 (limit_exceeded); request ID fixture-create-denied"
-					if strings.HasSuffix(text, current) {
-						t.Skipf("Known T05 gap: generic limit_exceeded does not identify %s", quota)
-					}
-					count, _, _ := strings.Cut(quota, " per ")
-					if !strings.Contains(text, count) {
+					if !strings.Contains(strings.Join(strings.Fields(text), " "), quota) {
 						t.Errorf("Expected diagnostic identifying %s, got:\n%s", quota, text)
 					}
 				})

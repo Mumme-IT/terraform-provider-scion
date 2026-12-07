@@ -34,6 +34,8 @@ type APIError struct {
 	// ScheduleNotFound matches the schedule item error for non-agent callers.
 	// Confirm the caller and project independently before treating it as absence.
 	ScheduleNotFound bool
+
+	triggerLimitHint string
 }
 
 func (e *APIError) Error() string {
@@ -48,6 +50,9 @@ func (e *APIError) Error() string {
 		message += ": check the Hub Bearer token"
 	case e.StatusCode == http.StatusForbidden:
 		message += ": check permissions for this operation in the target scope"
+	}
+	if e.triggerLimitHint != "" {
+		message += ": " + e.triggerLimitHint
 	}
 	if e.RetryAfter != nil {
 		message += "; retry after " + e.RetryAfter.String()
@@ -88,13 +93,22 @@ func (c *Client) apiError(method string, response Response, resp *http.Response)
 		if apiError.RequestID == "" {
 			apiError.RequestID = c.safeIdentifier(envelope.Error.RequestID, requestIDPattern)
 		}
-		if resp.StatusCode == http.StatusNotFound && envelope.Error.Code == "not_found" {
-			var message string
-			if json.Unmarshal(envelope.Error.Message, &message) == nil {
+		var message string
+		if json.Unmarshal(envelope.Error.Message, &message) == nil {
+			switch {
+			case resp.StatusCode == http.StatusNotFound && envelope.Error.Code == "not_found":
 				apiError.TriggerNotFound = message == "Trigger not found"
 				apiError.WebhookEndpointNotFound = message == "webhook endpoint not found"
 				apiError.ResourceNotFound = message == "Resource not found"
 				apiError.ScheduleNotFound = message == "Schedule not found"
+			case resp.StatusCode == http.StatusConflict && envelope.Error.Code == "limit_exceeded":
+				switch message {
+				case "project has reached the maximum of 200 triggers":
+					apiError.triggerLimitHint = "limit of 200 triggers per project reached"
+				case "GitHub trigger source has reached the maximum of 50 active triggers",
+					"webhook endpoint has reached the maximum of 50 active triggers":
+					apiError.triggerLimitHint = "limit of 50 active triggers per source reached"
+				}
 			}
 		}
 	}
