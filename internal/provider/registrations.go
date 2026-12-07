@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/broker"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/catalog"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/credentials"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/experiments"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/githubapp"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/health"
@@ -30,6 +32,12 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 	return []func() datasource.DataSource{
 		broker.NewRuntimeBrokerDataSource,
 		broker.NewRuntimeBrokersDataSource,
+		catalog.NewCatalogDiscoveryDataSource,
+		catalog.NewHarnessConfigDataSource,
+		catalog.NewHarnessConfigsDataSource,
+		catalog.NewTemplatesDataSource,
+		credentials.NewEnvVarsDataSource,
+		credentials.NewSecretMetadataDataSource,
 		experiments.NewAdminDataSource,
 		experiments.NewDataSource,
 		githubapp.NewAppDataSource,
@@ -78,6 +86,10 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		broker.NewProjectProviderResource,
+		catalog.NewHarnessConfigResource,
+		catalog.NewTemplateResource,
+		credentials.NewEnvVarResource,
+		credentials.NewSecretResource,
 		experiments.NewOverrideResource,
 		project.NewResource,
 		quota.NewEntitlementResource,
