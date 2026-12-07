@@ -1,15 +1,18 @@
-// Package rbac implements the pinned Scion Hub's role definitions and read-only authorization views.
+// Package rbac implements the pinned Scion Hub's RBAC routes.
 package rbac
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 var (
@@ -23,6 +26,46 @@ func validUUID(id string) bool {
 
 type clientConfig struct {
 	client *hub.Client
+}
+
+type rbacOwner struct {
+	Hub       types.String `tfsdk:"hub_fingerprint"`
+	Principal types.String `tfsdk:"principal_fingerprint"`
+}
+
+func (c clientConfig) verifyOwner(ctx context.Context, prior *rbacOwner, sessionOnly bool) (rbacOwner, error) {
+	if c.client == nil {
+		return rbacOwner{}, errors.New("der Scion Hub ist nicht konfiguriert")
+	}
+	owner := rbacOwner{Hub: types.StringValue(c.client.EndpointFingerprint())}
+	if prior != nil && !owner.Hub.Equal(prior.Hub) {
+		return rbacOwner{}, errors.New("der konfigurierte Hub stimmt nicht mit dem Hub im State überein")
+	}
+	var caller struct {
+		ID         string `json:"id"`
+		Kind       string `json:"principalKind"`
+		Credential string `json:"credentialKind"`
+		Scope      string `json:"credentialScope"`
+	}
+	if err := request(ctx, c.client, hub.Request{
+		Method: http.MethodGet, Segments: []string{"auth", "me"},
+	}, &caller, http.StatusOK); err != nil {
+		return rbacOwner{}, err
+	}
+	user := validUUID(caller.ID) && caller.Kind == "user" &&
+		(caller.Credential == "interactive" || caller.Credential == "uat")
+	if !user || caller.Scope != "hub" {
+		return rbacOwner{}, errors.New("die Rollenverwaltung benötigt einen identifizierbaren Hub-Benutzer mit Hub-Credential")
+	}
+	if sessionOnly && caller.Credential != "interactive" {
+		return rbacOwner{}, errors.New("Anlage und Rollenwechsel von Systembindungen benötigen eine interaktive Hub-Sitzung")
+	}
+	hash := sha256.Sum256([]byte(caller.Kind + ":" + caller.ID))
+	owner.Principal = types.StringValue(fmt.Sprintf("%x", hash))
+	if prior != nil && !owner.Principal.Equal(prior.Principal) {
+		return rbacOwner{}, errors.New("der authentifizierte Principal stimmt nicht mit dem Principal im State überein")
+	}
+	return owner, nil
 }
 
 func (c *clientConfig) configure(data any, diagnostics *diag.Diagnostics) {
@@ -55,8 +98,7 @@ func request(ctx context.Context, client *hub.Client, req hub.Request, result an
 	return err
 }
 
-// The role and permission catalogs are unpaginated at the pin. The handlers
-// return an array and a count; a continuation or partial result is not usable.
+// Catalogs and offset lists return an array and a count at the pin.
 type catalogResponse[T any] struct {
 	Items      []T             `json:"items"`
 	TotalCount *int            `json:"totalCount"`
@@ -66,6 +108,10 @@ type catalogResponse[T any] struct {
 }
 
 func (c catalogResponse[T]) complete() bool {
-	return c.Items != nil && c.TotalCount != nil && len(c.Items) == *c.TotalCount &&
+	return c.validPage() && len(c.Items) == *c.TotalCount
+}
+
+func (c catalogResponse[T]) validPage() bool {
+	return c.Items != nil && c.TotalCount != nil && *c.TotalCount >= 0 &&
 		c.NextCursor == "" && !c.Truncated && (c.Error == nil || string(c.Error) == "null")
 }

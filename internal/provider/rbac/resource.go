@@ -2,7 +2,6 @@ package rbac
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -29,13 +28,8 @@ var (
 	_ resource.ResourceWithValidateConfig = (*roleResource)(nil)
 )
 
-type roleOwner struct {
-	Hub       types.String `tfsdk:"hub_fingerprint"`
-	Principal types.String `tfsdk:"principal_fingerprint"`
-}
-
 type roleState struct {
-	roleOwner
+	rbacOwner
 	ID          types.String `tfsdk:"id"`
 	Name        types.String `tfsdk:"name"`
 	Description types.String `tfsdk:"description"`
@@ -56,11 +50,11 @@ func (s roleState) definition(ctx context.Context, diagnostics *diag.Diagnostics
 	return d
 }
 
-func materializeRole(ctx context.Context, id string, d roleDefinition, owner roleOwner, diagnostics *diag.Diagnostics) roleState {
+func materializeRole(ctx context.Context, id string, d roleDefinition, owner rbacOwner, diagnostics *diag.Diagnostics) roleState {
 	permissions, diagnosticsSet := types.SetValueFrom(ctx, types.StringType, d.Permissions)
 	diagnostics.Append(diagnosticsSet...)
 	return roleState{
-		roleOwner: owner, ID: types.StringValue(id), Scope: types.StringValue(projectScope),
+		rbacOwner: owner, ID: types.StringValue(id), Scope: types.StringValue(projectScope),
 		Name: types.StringValue(d.Name), Description: types.StringValue(d.Description), Permissions: permissions,
 	}
 }
@@ -103,38 +97,6 @@ func (*roleResource) ValidateConfig(ctx context.Context, req resource.ValidateCo
 	config.definition(ctx, &resp.Diagnostics)
 }
 
-func (r *roleResource) verifyOwner(ctx context.Context, prior *roleOwner) (roleOwner, error) {
-	if r.client == nil {
-		return roleOwner{}, errors.New("der Scion Hub ist nicht konfiguriert")
-	}
-	owner := roleOwner{Hub: types.StringValue(r.client.EndpointFingerprint())}
-	if prior != nil && !owner.Hub.Equal(prior.Hub) {
-		return roleOwner{}, errors.New("der konfigurierte Hub stimmt nicht mit dem Hub im State überein")
-	}
-	var caller struct {
-		ID         string `json:"id"`
-		Kind       string `json:"principalKind"`
-		Credential string `json:"credentialKind"`
-		Scope      string `json:"credentialScope"`
-	}
-	if err := request(ctx, r.client, hub.Request{
-		Method: http.MethodGet, Segments: []string{"auth", "me"},
-	}, &caller, http.StatusOK); err != nil {
-		return roleOwner{}, err
-	}
-	user := validUUID(caller.ID) && caller.Kind == "user" &&
-		(caller.Credential == "interactive" || caller.Credential == "uat")
-	if !user || caller.Scope != "hub" {
-		return roleOwner{}, errors.New("die Rollenverwaltung benötigt einen identifizierbaren Hub-Benutzer mit Hub-Credential")
-	}
-	hash := sha256.Sum256([]byte(caller.Kind + ":" + caller.ID))
-	owner.Principal = types.StringValue(fmt.Sprintf("%x", hash))
-	if prior != nil && !owner.Principal.Equal(prior.Principal) {
-		return roleOwner{}, errors.New("der authentifizierte Principal stimmt nicht mit dem Principal im State überein")
-	}
-	return owner, nil
-}
-
 func (r *roleResource) readRole(ctx context.Context, id string) (roleDefinition, bool, error) {
 	items, err := listRoles(ctx, r.client)
 	if err != nil {
@@ -159,7 +121,7 @@ func (r *roleResource) readPrior(ctx context.Context, state roleState) (roleDefi
 	if !validUUID(state.ID.ValueString()) || state.Scope.ValueString() != projectScope {
 		return roleDefinition{}, false, errors.New("State enthält keine kanonische UUID einer Projektrollendefinition")
 	}
-	if _, err := r.verifyOwner(ctx, &state.roleOwner); err != nil {
+	if _, err := r.verifyOwner(ctx, &state.rbacOwner, false); err != nil {
 		return roleDefinition{}, false, err
 	}
 	return r.readRole(ctx, state.ID.ValueString())
@@ -178,7 +140,7 @@ func (r *roleResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	case absent:
 		resp.State.RemoveResource(ctx)
 	default:
-		resp.Diagnostics.Append(resp.State.Set(ctx, materializeRole(ctx, state.ID.ValueString(), role, state.roleOwner, &resp.Diagnostics))...)
+		resp.Diagnostics.Append(resp.State.Set(ctx, materializeRole(ctx, state.ID.ValueString(), role, state.rbacOwner, &resp.Diagnostics))...)
 	}
 }
 
@@ -187,7 +149,7 @@ func (r *roleResource) ImportState(ctx context.Context, req resource.ImportState
 		resp.Diagnostics.AddError("Ungültige Rollen-Import-ID", "Verwenden Sie die kanonische UUID der Rollendefinition in Kleinbuchstaben.")
 		return
 	}
-	owner, err := r.verifyOwner(ctx, nil)
+	owner, err := r.verifyOwner(ctx, nil, false)
 	if err != nil {
 		resp.Diagnostics.AddError("Rollen-Import nicht möglich", err.Error())
 		return
@@ -219,7 +181,7 @@ func (r *roleResource) Create(ctx context.Context, req resource.CreateRequest, r
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	owner, err := r.verifyOwner(ctx, nil)
+	owner, err := r.verifyOwner(ctx, nil, false)
 	if err != nil {
 		resp.Diagnostics.AddError("Rolle kann nicht angelegt werden", err.Error())
 		return
@@ -322,7 +284,7 @@ func (r *roleResource) Update(ctx context.Context, req resource.UpdateRequest, r
 			return
 		}
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, materializeRole(ctx, id, before, state.roleOwner, &resp.Diagnostics))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, materializeRole(ctx, id, before, state.rbacOwner, &resp.Diagnostics))...)
 }
 
 func (r *roleResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

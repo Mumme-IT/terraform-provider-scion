@@ -78,9 +78,5 @@
       }
     ],
     "totalCount": 1
-  },
-  "lastAdmin": {
-    "status": 409,
-    "body": {"error": {"code": "last_admin", "message": "fixture last-admin protection"}}
   }
 }
