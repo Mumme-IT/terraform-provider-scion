@@ -50,6 +50,8 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		accessconstraint.NewAccessConstraintAuditDataSource,
 		accessconstraint.NewAccessConstraintsDataSource,
 		adminsettings.NewAdminIntegrationsDataSource,
+		adminsettings.NewFederatedWorkloadsDataSource,
+		adminsettings.NewInvitesDataSource,
 		adminsettings.NewMaintenanceStatusDataSource,
 		adminsettings.NewProjectDefaultsDataSource,
 		adminsettings.NewServerConfigSchemaDataSource,
