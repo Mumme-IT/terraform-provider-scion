@@ -1,0 +1,37 @@
+{
+  "project_id": "628217eb-77ca-4563-8576-5e39e8cd399e",
+  "id": "45ed75ac-4593-4f4b-938b-6307a0e12d3a",
+  "name": "pr-review",
+  "source": {"kind": "github", "id": null},
+  "match": {
+    "types": ["github.pull_request.labeled"],
+    "rules": [
+      {"dialect": "cel", "expr": "event.attributes.label == 'agent:review'"},
+      {"dialect": "cel", "expr": "event.attributes.sender_type != 'Bot'"}
+    ],
+    "form": {
+      "preset": "github.label_added",
+      "version": 1,
+      "fields": {
+        "type": ["object", {
+          "allow_bots": "bool", "include_forks": "bool", "label": "string",
+          "on": "string", "subject_mode": "string"
+        }],
+        "value": {
+          "allow_bots": false, "include_forks": false, "label": "agent:review",
+          "on": "pull_request", "subject_mode": "new"
+        }
+      }
+    }
+  },
+  "actions": [
+    {"type": "dispatch_agent", "template": "pr-review", "task": "Review the pull request.", "github_token": "installation"},
+    {"type": "dispatch_agent", "template": "audit", "task": "Record the fixture event.", "github_token": "installation"}
+  ],
+  "subject": {"mode": "new", "dialect": "cel"},
+  "max_fires_per_minute": 0,
+  "max_concurrent_dispatches": 2,
+  "status": "paused",
+  "status_reason": "source_deleted",
+  "authorization_revision": 3
+}

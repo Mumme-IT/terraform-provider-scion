@@ -51,7 +51,7 @@ func TestCELGoldensAgainstPinnedScion(t *testing.T) {
 				t.Fatal(err)
 			}
 			cmd := exec.CommandContext(t.Context(), filepath.Join(runtime.GOROOT(), "bin", "go"),
-				"test", "-overlay", overlayPath, "-run", "^TestU01CELGoldens$", "-count=1", "./pkg/triggerrule")
+				"test", "-p", "1", "-overlay", overlayPath, "-run", "^TestU01CELGoldens$", "-count=1", "./pkg/triggerrule")
 			cmd.Dir = tc.source
 			cmd.Env = append(os.Environ(),
 				"GOTOOLCHAIN=local", "GOWORK=off", "GOFLAGS=-mod=readonly", "GOPROXY=off", "GOSUMDB=off",

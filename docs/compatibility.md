@@ -26,6 +26,8 @@ Preview.6 meldet bereits `webhook_url` und `webhooks_enabled` und registriert ei
 
 Die [O03-Registrierung][o03-registration] bei Provider-Commit `cf70b34a4b8166785be83511e73793753f1ab058` umfasst vier Ressourcen, vier Datenquellen und zwei Verify-Actions für die Verwaltungsfläche. Das Feld `webhooks_enabled` der Site-Ressource speichert nur den Konfigurationswert. Es schaltet in Preview.6 keinen Ingress oder Jira-Trigger frei. [O03-Schema][o03-config]
 
+Im Vergleichscommit kann Compile für `jira.asa_mentioned` eine fehlende `account_id` aus dem Projektlink ermitteln. Dazu muss `project_id` ein Projekt benennen, für das der Aufrufer Leserechte hat. Ohne auflösbaren Link beziehungsweise Servicekonto folgen die Feldfehler `jira_not_linked` oder `jira_asa_unavailable`. Der Resolver ändert keine gespeicherte Triggerdefinition; nach einem Kontowechsel muss der Betreiber die bestehende Regel prüfen. [Jira-Resolver][jira-resolver]
+
 Reproduzierbarer Quellvergleich mit den unten beschriebenen lokalen Scion-Quellbäumen: Die Suche nach Quelltyp, Gate und **Routerregistrierung** ergibt keine Treffer in der Baseline (Exitcode `1`), aber Treffer im Vergleich (Exitcode `0`). Ein bloßer URL-String im Konfigurationshandler zählt dabei nicht.
 
 ```sh
@@ -56,23 +58,72 @@ Falls erreichbar, liefert der geschützte `GET /api/v1/admin/maintenance/update-
 
 `/api/v1`, Health, ein Dialekt `cel` und ein einzelner erfolgreicher Request identifizieren keinen Build. `GET P/triggers/dialects` meldet die Zulassung, nicht die CEL-Version. `GET /api/v1/experiments` meldet die freigegebene Gate-Sicht des Aufrufers; diese ersetzt weder die Credential-Klasse noch den Projektzugriff. Unvollständige Sicht oder ein mehrdeutiges `404` erlauben keine Mutation oder State-Entfernung. Das Offline-Profil führt keine Requests aus und erteilt auch für bekannte Pins keine Freigabe. [Dialekt-DTO][dialects] · [Experiment-Sicht][experiments] · [Capability-Modell](provider-spec.md#gemeinsamer-provider-vertrag)
 
-## State und Import
+## Finaler Trigger-Vertrag
 
-Der bestehende Import bleibt ein Scope-geprüfter Read für `projektUUID/triggerUUID`. Er verwendet kanonische Listen und ignoriert deren Einzelspiegelungen. Ein Readback mit **nur** Einzelspiegelungen wird derzeit abgelehnt. Unbekannte oder nicht vollständig lesbare Definitionen werden weder nachgebildet noch überschrieben. Das Offline-Profil ändert weder State-Schema noch Import.
+Geprüfter Provider-Stand: [`39ea714d1e82eb6270b6fa70b3247b934e4b9d54`][provider-final] nach G06 (`25d3eef`, `e303333`) und O03 (`cbeec0f`, `cf70b34`).
 
-Nach G06 und O03 müssen alte kanonische Definitionen und vorhandener Terraform-State gegen das endgültige Schema geprüft werden: rein lesender Import, stabile IDs, geordnete Regeln und Aktionen, Preset-Form, beobachtete Pause und leerer Folgeplan. Wenn sich das State-Schema ändert, muss die Migration mit gespeichertem State des alten Schemas getestet werden. Für bisher nur skalar gespeicherte Definitionen braucht es einen tatsächlichen Readback-Beleg vor einer Übernahme. V2-Regeln, deren Verhalten unter v3 abweicht, erfordern eine explizite Entscheidung; keine stille CEL-Umschreibung. Prüfe neue oder unbekannte Felder und Start-Varianten auf verlustfreien Readback, bevor ein Profilwechsel erlaubt wird. SCIM-Protokoll, Ingress, Snapshots mit Blob-Zugängen und Workspace-Migrationen erhalten keinen Terraform-Import. Die Live-Abnahme bleibt ausgesetzt. [Importvertrag](provider-spec.md#schema-identit%C3%A4t-und-drift-von-scion_trigger) · [Plan U01](implementation-plan.md#abschluss)
+- **Schema und State:** `scion_trigger` bleibt bei Schema-Version `0`. G06 ergänzt die geordnete Aktionsliste um `message`, `github.comment` und `exec` sowie zusätzliche Felder für `dispatch_agent`. G06 erweitert auch den Subject-Vertrag und ergänzt Benachrichtigungen. Der Framework-Roundtrip liest den synthetischen State aus dem Schema vor `e303333` auch danach ohne eigenen Upgrader. Er erhält Projekt- und Trigger-ID, Regel- und Aktionsreihenfolge, typisierte Preset-Form, Pause und Revision. Fehlende neue Felder erzeugen dabei weder eine Policy noch eine Agent-Zuordnung. Das belegt die getestete Form von State v0, keine Migration zu einem künftigen v3-Provider-Schema. [Schema][provider-schema] · [State-Fixture](../internal/compatibility/testdata/trigger-state-v0.json)
+- **Import und Readback:** Beide Hub-Pins geben für gültige alte skalare Speichereinträge `match.rules` und `actions` als kanonische Listen aus. Einzelspiegelungen sind kein Ersatz für diese Listen. Der Provider importiert `projektUUID/triggerUUID` mit einem Item-GET und bindet bei verifizierbarer Identität den Scope über `GET /auth/me`. Projekt und Trigger müssen übereinstimmen, der numerische ETag muss zu `authorizationRevision` passen. Der Offline-Vertrag erhält Pause, Form und G06-Aktionsreihenfolge. Unveränderte Konfiguration ergibt auf der kanonischen Fixture einen leeren Protokollplan. Readback nur mit Einzelspiegelungen, redigiertem Kommando, `includeAgentMessages`, `message.offline: "start"` oder Chat-/Jira-Quelle liefert Importfehler ohne übernommenen State. Der geprüfte Refresh mit `includeAgentMessages` meldet einen Fehler und erhält den bisherigen State. [DTO Baseline][read2] · [DTO Vergleich][read3] · [Provider-Import][provider-import]
+- **Schreibantworten:** v3 kann `warnings[]` bei erfolgreichem Create/PATCH zurückgeben, etwa `dyn_on_declared_object`; Item-GET lässt diese Warnungen weg. Der strikte Baseline-Decoder lehnt die zusätzliche Eigenschaft ab. Eine abgelehnte Schreibantwort bedeutet hier nicht, dass die Hub-Mutation unterblieb. Auch ein erfolgreicher Import der gemeinsamen Teilmenge rechtfertigt daher keine v3-Schreibfreigabe. [Warnung][write3-warnings] · [Provider-Decoder][provider-read]
+- **Compile:** `scion_trigger_preset` sendet nur `preset` und ein typisiertes `fields`-Objekt an `POST /api/v1/trigger-presets/compile`. Der Aufruf speichert keine Triggerdefinition. Beide gepinnten GitHub-Compiler liefern dieselben sechs Preset-IDs und bestehen ihre CEL-Goldens. Die Label-Fixture ist in beiden Quellbäumen identisch. Der Provider verlangt `200`, Typen, Regeln, Subject-Modus und Form v1 passend zur angefragten ID. Er exponiert keine `suggested_action(s)` und sendet kein `project_id`. Baseline-Compile lehnt `project_id` als unbekanntes JSON-Feld ab. Die Datenquelle prüft die Antwortform; die Ressource erlaubt nur `github` oder `webhook` und akzeptiert nur Baseline-GitHub-Formen. Ein kompiliertes Jira- oder Chat-Preset belegt keine verwaltbare Triggerdefinition. [Compile Baseline][compile2] · [Compile Vergleich][preset3] · [Provider-Compile][provider-compile] · [Provider-Validierung][provider-definition]
+
+## Migration und Go/No-Go
+
+**Go für den dokumentierten Offline-Vertrag der Baseline. No-Go für den Vergleichscommit als Standardprofil oder Schreibziel.** Ein unbekannter Build bleibt No-Go. Der lokale Nachweis ändert keine Registrierung, State-Version oder Berechtigung. Die Live-Abnahme bleibt ausgesetzt.
+
+Für eine spätere Freigabe:
+
+1. Sichere den State und bestätige Hub-Build und Gates pro Umgebung. Behalte Provider-Adresse, Hub-Namespace, Projekt- und Trigger-UUID bei. Leite weder Besitz noch fehlende Objekte aus einem mehrdeutigen `404` ab.
+2. Teile vorhandene Definitionen nach dem kanonischen Item-GET ein. Übernimm nur vollständig lesbare Trigger. Vergleiche Pause, Revision, Form, Subject, Benachrichtigung, Regel- und Aktionsreihenfolge sowie deklarierte und beobachtete Rollen. Entferne keine Vergleichsfelder, um einen Import zu erzwingen. Halte redigierte `exec`-Definitionen und nicht abbildbare Vergleichsdefinitionen von Apply fern.
+3. Kompiliere Match- und Subject-CEL mit der Ziel-Engine und vergleiche die Auswertung mit v2. Entscheide über Abweichungen ausdrücklich; schreibe CEL nicht automatisch um. Kompiliere Presets im Zielkontext neu und prüfe Form und Regeln getrennt. Nur bei passenden Kriterien darf die gespeicherte Form ohne erneute Deklaration erhalten bleiben.
+4. Verlange vor einem Profilwechsel verlustfreien Readback, einen getesteten Schreibantwortvertrag für den Ziel-Pin und einen leeren Folgeplan für unveränderte Altdefinitionen. Falls sich das State-Schema ändert, teste einen versionierten Upgrader mit einer Fixture aus der Altversion. Unbekannte oder redigierte Inhalte dürfen keinen State ersetzen. Wenn die Auswertung einer Schreibantwort fehlschlägt, kläre die Änderung über den kanonischen Readback und die Revision, bevor ein weiterer Write erfolgt.
+
+Die Jira-Administration der Baseline bleibt getrennt. Es gibt keinen Terraform-Import für den Jira-Ingress, das SCIM-Protokoll, Broker-Snapshots oder Workspace-Migrationen. [Importvertrag](provider-spec.md#schema-identit%C3%A4t-und-drift-von-scion_trigger) · [Plan U01](implementation-plan.md#abschluss)
 
 ## Offline-Prüfung
 
-`go test ./internal/compatibility` prüft Profil und exakte Pin-Auswahl. Für den CEL-Vergleich werden beide unveränderten Scion-Quellbäume, Go 1.26.11 und ein vorbereiteter Go-Modulcache benötigt. Prüfe die Quell-Pins über `git rev-parse HEAD` oder `git get-tar-commit-id` beim entpackten Git-Tar-Stream. Die vertiefte Prüfung bindet dieselbe lokale Testdatei per Go-Overlay ein und verändert die Quellbäume nicht:
+`GOMAXPROCS=2 go test -p 1 ./internal/compatibility` prüft Profil und exakte Pin-Auswahl. Für den CEL-Vergleich werden beide unveränderten Scion-Quellbäume, Go 1.26.11 und ein vorbereiteter Go-Modulcache benötigt. Prüfe die Quell-Pins über `git rev-parse HEAD` oder `git get-tar-commit-id` beim entpackten Git-Tar-Stream. Die vertiefte Prüfung bindet dieselbe lokale Testdatei per Go-Overlay ein und verändert die Quellbäume nicht:
 
 ```sh
 SCION_U01_BASELINE_SOURCE=/pfad/zur/baseline \
 SCION_U01_COMPARISON_SOURCE=/pfad/zum/vergleich \
-go test ./internal/compatibility -run '^TestCELGoldensAgainstPinnedScion$' -count=1
+GOMAXPROCS=2 go test -p 1 ./internal/compatibility -run '^TestCELGoldensAgainstPinnedScion$' -count=1
 ```
 
 Ohne beide Quellbäume findet kein CEL-Vergleich statt. Die Vertiefung benutzt keinen Hub und keinen Zugangsschlüssel; sie prüft keinen Trigger-Fire.
+
+Die abschließenden Schema-, State-, Import- und Compile-Tests verwenden Archive der gepinnten Provider-Commits. Die synthetische Antwort kommt vom lokalen TLS-Fixture; weder Terraform CLI noch ein Hub wird ausgeführt. Die Testdatei bleibt im Kompatibilitätsmodul.
+
+```sh
+set -eu
+export GOMAXPROCS=2 GOPROXY=off GOTOOLCHAIN=local
+fixtures="$PWD/internal/compatibility/testdata"
+export SCION_U01_STATE_FIXTURE="$fixtures/trigger-state-v0.json"
+for pin in 25d3eefb1f9b9f9b42f4f24913d8869dbaee20bf 39ea714d1e82eb6270b6fa70b3247b934e4b9d54; do
+  tree=$(mktemp -d)
+  git archive --output="$tree/provider.tar" "$pin"
+  tar -xf "$tree/provider.tar" -C "$tree"
+  python3 -c 'import json,sys; print(json.dumps({"Replace": {sys.argv[1]: sys.argv[2]}}))' \
+    "$tree/internal/provider/u01_oracle_test.go" "$fixtures/trigger_provider_oracle_test.go" > "$tree/overlay.json"
+  case "$pin" in
+    25d3eef*) tests='^TestU01StateRoundTrip$' ;;
+    *) tests='^TestU01' ;;
+  esac
+  (cd "$tree" && go test -p 1 -overlay overlay.json ./internal/provider -run "$tests" -count=1)
+done
+```
+
+In jedem verifizierten Scion-Quellbaum prüfen die Originaltests die GitHub-Compiler. Im Vergleichsbaum kommt der Jira-Compiler hinzu:
+
+```sh
+export GOMAXPROCS=2 GOPROXY=off GOTOOLCHAIN=local
+for tree in "$SCION_U01_BASELINE_SOURCE" "$SCION_U01_COMPARISON_SOURCE"; do
+  (cd "$tree" && go test -p 1 ./pkg/hub/trigger/github \
+    -run '^Test(CompilePreset_GoldenAndCELCompilation|CompilePreset_RuntimeBehaviorAgainstNormalizedSemantics|Presets_RegistryAndSchemaCompleteness)$' -count=1)
+done
+(cd "$SCION_U01_COMPARISON_SOURCE" && go test -p 1 ./pkg/hub/trigger/jira \
+  -run '^Test(CompilePreset_AllFourPresetsAndJSONShape|CompilePreset_EvaluateAgainstGoldenEvents|Normalize_GoldenFixturesAndSupportedEventCoverage)$' -count=1)
+```
 
 [basis]: https://github.com/GoogleCloudPlatform/scion/tree/8333e761f381d4baa0ea8019712aa76ec97ea03d
 [vergleich]: https://github.com/GoogleCloudPlatform/scion/tree/121a72072bdd650713b7950f142608e42efd844e
@@ -105,6 +156,7 @@ Ohne beide Quellbäume findet kein CEL-Vergleich statt. Die Vertiefung benutzt k
 [jira]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/jira_source_registration.go#L43-L134
 [jira-ingress]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/server.go#L9912-L9921
 [jira-config2]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_jira.go#L56-L114
+[jira-resolver]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/jira_webhook_ingress.go#L785-L846
 [o03-registration]: https://github.com/Mumme-IT/scion-terraform-provider/blob/cf70b34a4b8166785be83511e73793753f1ab058/internal/provider/registrations.go
 [o03-config]: https://github.com/Mumme-IT/scion-terraform-provider/blob/cf70b34a4b8166785be83511e73793753f1ab058/internal/provider/jira/config.go#L43-L55
 [scim]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/server.go#L9833-L9862
@@ -120,3 +172,13 @@ Ohne beide Quellbäume findet kein CEL-Vergleich statt. Die Vertiefung benutzt k
 [commit]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/version/version.go#L71-L84
 [dialects]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/trigger_rules.go#L40-L71
 [experiments]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/handlers_experiments.go#L38-L70
+[provider-final]: https://github.com/Mumme-IT/scion-terraform-provider/tree/39ea714d1e82eb6270b6fa70b3247b934e4b9d54
+[provider-schema]: https://github.com/Mumme-IT/scion-terraform-provider/blob/39ea714d1e82eb6270b6fa70b3247b934e4b9d54/internal/provider/trigger/resource_schema.go#L28-L76
+[provider-import]: https://github.com/Mumme-IT/scion-terraform-provider/blob/39ea714d1e82eb6270b6fa70b3247b934e4b9d54/internal/provider/trigger/resource.go#L159-L185
+[provider-read]: https://github.com/Mumme-IT/scion-terraform-provider/blob/39ea714d1e82eb6270b6fa70b3247b934e4b9d54/internal/provider/trigger/read.go#L100-L149
+[provider-compile]: https://github.com/Mumme-IT/scion-terraform-provider/blob/39ea714d1e82eb6270b6fa70b3247b934e4b9d54/internal/provider/preset/data_source.go#L127-L188
+[provider-definition]: https://github.com/Mumme-IT/scion-terraform-provider/blob/39ea714d1e82eb6270b6fa70b3247b934e4b9d54/internal/provider/trigger/wire.go#L72-L120
+[read2]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/trigger_response.go#L532-L630
+[read3]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/trigger_response.go#L567-L665
+[write3-warnings]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/handlers_triggers_test.go#L4313-L4355
+[compile2]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_trigger_presets.go#L78-L168
