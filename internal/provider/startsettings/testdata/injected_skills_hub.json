@@ -1,0 +1,15 @@
+{
+  "system": [
+    {
+      "uri": "scion://fixture-system",
+      "scope": "platform"
+    }
+  ],
+  "user_defined": [
+    {
+      "uri": "scion://fixture-shared",
+      "as": "shared",
+      "optional": true
+    }
+  ]
+}

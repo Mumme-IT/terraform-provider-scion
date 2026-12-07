@@ -1,0 +1,10 @@
+{
+  "entries": [
+    {
+      "id": "c0000000-0000-4000-8000-000000000003",
+      "skillUri": "scion://fixture-review",
+      "allowProgeny": true,
+      "sortOrder": 1
+    }
+  ]
+}

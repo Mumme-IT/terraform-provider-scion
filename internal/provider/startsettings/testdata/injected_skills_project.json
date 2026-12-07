@@ -1,0 +1,18 @@
+{
+  "entries": [
+    {
+      "id": "c0000000-0000-4000-8000-000000000001",
+      "skillUri": "scion://fixture-build",
+      "skillAs": "build",
+      "sortOrder": 1,
+      "skillName": "Fixture build",
+      "skillSlug": "fixture-build"
+    },
+    {
+      "id": "c0000000-0000-4000-8000-000000000002",
+      "skillUri": "scion://fixture-test",
+      "optional": true,
+      "sortOrder": 2
+    }
+  ]
+}
