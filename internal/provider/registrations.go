@@ -14,6 +14,7 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/gitssh"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/health"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/identity"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/jira"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/lookups"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/membership"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
@@ -79,6 +80,10 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		identity.NewUserDataSource,
 		identity.NewUserSettingsDataSource,
 		identity.NewUsersDataSource,
+		jira.NewConfigDataSource,
+		jira.NewLinksDataSource,
+		jira.NewProjectDataSource,
+		jira.NewServiceAccountsDataSource,
 		lookups.NewProject,
 		lookups.NewProjectGitHub,
 		lookups.NewProjectGitHubTriggerSettings,
@@ -150,6 +155,10 @@ func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 		identity.NewGroupMemberResource,
 		identity.NewGroupResource,
 		identity.NewUserResource,
+		jira.NewConfigResource,
+		jira.NewProjectBindingResource,
+		jira.NewProjectLinkResource,
+		jira.NewServiceAccountResource,
 		membership.NewProjectMemberResource,
 		membership.NewProjectVisitorResource,
 		project.NewResource,
@@ -180,6 +189,8 @@ func (*scionProvider) Actions(context.Context) []func() action.Action {
 		gitssh.NewKnownHostsSetAction,
 		identity.NewAccessTokenRevokeAction,
 		identity.NewUserSettingsSetAction,
+		jira.NewProjectVerifyAction,
+		jira.NewServiceAccountVerifyAction,
 		membership.NewProjectTransferOwnershipAction,
 		projectsettings.NewProjectMessagePolicyTestAction,
 		projectsettings.NewProjectMessagingPolicySetAction,
