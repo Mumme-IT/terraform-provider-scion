@@ -12,6 +12,7 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/lookups"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/project"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/projectdirectory"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/quota"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/ruleproposal"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/schedule"
@@ -57,6 +58,7 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		project.NewExportInventoryDataSource,
 		project.NewImportChecklistDataSource,
 		project.NewProjectsDataSource,
+		projectdirectory.NewProjectSharedDirectoriesDataSource,
 		quota.NewEntitlementDataSource,
 		quota.NewLimitDataSource,
 		quota.NewMetricsSummaryDataSource,
