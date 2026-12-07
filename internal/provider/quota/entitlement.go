@@ -29,6 +29,11 @@ type entitlementModel struct {
 	UpdatedAt   types.String `tfsdk:"updated_at"`
 }
 
+type entitlementResourceModel struct {
+	entitlementModel
+	ScopeFingerprint types.String `tfsdk:"scope_fingerprint"`
+}
+
 type entitlementSettings struct {
 	SubjectType string  `json:"subjectType"`
 	SubjectID   string  `json:"subjectId"`
@@ -108,6 +113,7 @@ type entitlementResource struct{ client *hub.Client }
 var (
 	_ resource.ResourceWithConfigure   = (*entitlementResource)(nil)
 	_ resource.ResourceWithImportState = (*entitlementResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*entitlementResource)(nil)
 )
 
 func (*entitlementResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -118,15 +124,16 @@ func (*entitlementResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 	resp.Schema = schema.Schema{
 		Description: "Manages one binding for a limit definition. Use a single writer. Import with limit UUID/entitlement UUID.",
 		Attributes: map[string]schema.Attribute{
-			"id":           schema.StringAttribute{Computed: true},
-			"limit_id":     schema.StringAttribute{Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
-			"subject_type": schema.StringAttribute{Required: true, Description: "user, group, or system_default."},
-			"subject_id":   schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("")},
-			"scope_type":   schema.StringAttribute{Required: true, Description: "system, project, or broker."},
-			"scope_id":     schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("")},
-			"value":        schema.Int64Attribute{Required: true, Description: "Nonnegative entitlement. Zero means unlimited."},
-			"token_action": schema.StringAttribute{Optional: true, Description: "Budget breach action for llm_tokens and llm_cost only. If omitted, the Hub uses pause_new."},
-			"updated_at":   schema.StringAttribute{Computed: true},
+			"id":                schema.StringAttribute{Computed: true},
+			"limit_id":          schema.StringAttribute{Required: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
+			"subject_type":      schema.StringAttribute{Required: true, Description: "user, group, or system_default."},
+			"subject_id":        schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("")},
+			"scope_type":        schema.StringAttribute{Required: true, Description: "system, project, or broker."},
+			"scope_id":          schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("")},
+			"value":             schema.Int64Attribute{Required: true, Description: "Nonnegative entitlement. Zero means unlimited."},
+			"token_action":      schema.StringAttribute{Optional: true, Description: "Budget breach action for llm_tokens and llm_cost only. If omitted, the Hub uses pause_new."},
+			"updated_at":        schema.StringAttribute{Computed: true},
+			quotaScopeAttribute: quotaScopeSchema(),
 		},
 	}
 }
@@ -135,10 +142,19 @@ func (r *entitlementResource) Configure(_ context.Context, req resource.Configur
 	r.client = configureClient(req.ProviderData, &resp.Diagnostics)
 }
 
+func (r *entitlementResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	planQuotaScope(ctx, r.client, req, resp)
+}
+
 func (r *entitlementResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	limitID, id, ok := strings.Cut(req.ID, "/")
 	if !ok || !validID(limitID) || !validID(id) {
 		resp.Diagnostics.AddError("Invalid entitlement import ID", "Use limit UUID/entitlement UUID.")
+		return
+	}
+	scope, err := hubUserScope(ctx, r.client, "", true)
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot import entitlement", err.Error())
 		return
 	}
 	item, err := readEntitlement(ctx, r.client, limitID, id)
@@ -146,11 +162,11 @@ func (r *entitlementResource) ImportState(ctx context.Context, req resource.Impo
 		resp.Diagnostics.AddError("Cannot import entitlement", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, item.model())...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, entitlementResourceModel{item.model(), types.StringValue(scope)})...)
 }
 
 func (r *entitlementResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan entitlementModel
+	var plan entitlementResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -159,35 +175,47 @@ func (r *entitlementResource) Create(ctx context.Context, req resource.CreateReq
 		resp.Diagnostics.AddError("Invalid entitlement settings", err.Error())
 		return
 	}
+	if err := checkQuotaScope(ctx, r.client, plan.ScopeFingerprint); err != nil {
+		resp.Diagnostics.AddError("Cannot create entitlement", err.Error())
+		return
+	}
 	limitID := plan.LimitID.ValueString()
 	if _, err := readLimit(ctx, r.client, limitID); err != nil {
 		resp.Diagnostics.AddError("Cannot verify the entitlement's limit", err.Error())
 		return
 	}
-	state, err := r.write(ctx, plan, http.MethodPost, "")
+	state, err := r.write(ctx, plan.entitlementModel, http.MethodPost, "", nil)
 	if err != nil {
 		writeError(&resp.Diagnostics, "Cannot create entitlement", http.MethodPost, err)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, entitlementResourceModel{state, plan.ScopeFingerprint})...)
 }
 
 func (r *entitlementResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-	var state entitlementModel
+	var state entitlementResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	item, err := readEntitlement(ctx, r.client, state.LimitID.ValueString(), state.ID.ValueString())
-	if err != nil {
+	if err := checkQuotaScope(ctx, r.client, state.ScopeFingerprint); err != nil {
 		resp.Diagnostics.AddError("Cannot read entitlement", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, item.model())...)
+	limitID, id := state.LimitID.ValueString(), state.ID.ValueString()
+	item, err := readEntitlement(ctx, r.client, limitID, id)
+	switch err = confirmQuotaAbsence(ctx, r.client, err, id, entitlementCollection(limitID)); {
+	case errors.Is(err, errQuotaItemAbsent):
+		resp.State.RemoveResource(ctx)
+	case err != nil:
+		resp.Diagnostics.AddError("Cannot read entitlement", err.Error())
+	default:
+		resp.Diagnostics.Append(resp.State.Set(ctx, entitlementResourceModel{item.model(), state.ScopeFingerprint})...)
+	}
 }
 
 func (r *entitlementResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var state, plan entitlementModel
+	var state, plan entitlementResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
@@ -201,34 +229,60 @@ func (r *entitlementResource) Update(ctx context.Context, req resource.UpdateReq
 		resp.Diagnostics.AddError("Cannot move entitlement", "A change to the limit requires replacing the entitlement.")
 		return
 	}
-	if err := r.checkCurrent(ctx, state); err != nil {
+	if state.ScopeFingerprint != plan.ScopeFingerprint {
+		resp.Diagnostics.AddError("Cannot update entitlement", "The planned Hub and identity binding differs from prior state.")
+		return
+	}
+	if err := checkQuotaScope(ctx, r.client, state.ScopeFingerprint); err != nil {
 		resp.Diagnostics.AddError("Cannot update entitlement", err.Error())
 		return
 	}
-	next, err := r.write(ctx, plan, http.MethodPut, state.ID.ValueString())
+	if err := r.checkCurrent(ctx, state.entitlementModel); err != nil {
+		resp.Diagnostics.AddError("Cannot update entitlement", err.Error())
+		return
+	}
+	at, err := time.Parse(time.RFC3339Nano, state.UpdatedAt.ValueString())
+	if err != nil || at.IsZero() {
+		resp.Diagnostics.AddError("Cannot update entitlement", "State has no verified entitlement revision. Refresh and plan again.")
+		return
+	}
+	at = at.UTC().Truncate(time.Microsecond)
+	next, err := r.write(ctx, plan.entitlementModel, http.MethodPut, state.ID.ValueString(), &at)
 	if err != nil {
 		writeError(&resp.Diagnostics, "Cannot update entitlement", http.MethodPut, err)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, next)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, entitlementResourceModel{next, state.ScopeFingerprint})...)
 }
 
 func (r *entitlementResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-	var state entitlementModel
+	var state entitlementResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.checkCurrent(ctx, state); err != nil {
+	if err := checkQuotaScope(ctx, r.client, state.ScopeFingerprint); err != nil {
 		resp.Diagnostics.AddError("Cannot delete entitlement", err.Error())
 		return
 	}
-	err := send(ctx, r.client, hub.Request{
-		Method: http.MethodDelete, Segments: []string{"admin", "entitlements", state.ID.ValueString()},
-	}, http.StatusNoContent, nil)
-	if err != nil {
-		writeError(&resp.Diagnostics, "Cannot delete entitlement", http.MethodDelete, itemError(err))
+	id := state.ID.ValueString()
+	collection := entitlementCollection(state.LimitID.ValueString())
+	err := r.checkCurrent(ctx, state.entitlementModel)
+	err = confirmQuotaAbsence(ctx, r.client, err, id, collection)
+	if errors.Is(err, errQuotaItemAbsent) {
+		resp.State.RemoveResource(ctx)
+		return
 	}
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot delete entitlement", err.Error())
+		return
+	}
+	// The pinned DELETE handler does not implement If-Match.
+	if err := deleteQuotaItem(ctx, r.client, []string{"admin", "entitlements", id}, collection); err != nil {
+		writeError(&resp.Diagnostics, "Cannot delete entitlement", http.MethodDelete, err)
+		return
+	}
+	resp.State.RemoveResource(ctx)
 }
 
 func (r *entitlementResource) checkCurrent(ctx context.Context, state entitlementModel) error {
@@ -242,15 +296,19 @@ func (r *entitlementResource) checkCurrent(ctx context.Context, state entitlemen
 	return nil
 }
 
-func (r *entitlementResource) write(ctx context.Context, plan entitlementModel, method, id string) (entitlementModel, error) {
+func entitlementCollection(limitID string) []string {
+	return []string{"admin", "limits", limitID, "entitlements"}
+}
+
+func (r *entitlementResource) write(ctx context.Context, plan entitlementModel, method, id string, at *time.Time) (entitlementModel, error) {
 	input := plan.settings()
 	limitID := plan.LimitID.ValueString()
-	segments, status := []string{"admin", "limits", limitID, "entitlements"}, http.StatusCreated
+	segments, status := entitlementCollection(limitID), http.StatusCreated
 	if id != "" {
 		segments, status = []string{"admin", "entitlements", id}, http.StatusOK
 	}
 	var result entitlementItem
-	err := send(ctx, r.client, hub.Request{Method: method, Segments: segments, Body: input}, status, &result)
+	err := send(ctx, r.client, hub.Request{Method: method, Segments: segments, Body: input, EntitlementIfMatch: at}, status, &result)
 	if err != nil {
 		return entitlementModel{}, err
 	}

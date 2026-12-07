@@ -37,6 +37,9 @@ type APIError struct {
 	// PricingItemNotFound matches the exact pinned error for the requested
 	// pricing item kind on GET. Callers must also verify the Hub and user.
 	PricingItemNotFound bool
+	// QuotaItemNotFound matches the exact pinned error for the requested
+	// quota item kind. Callers must verify scope and confirm absence on GET.
+	QuotaItemNotFound bool
 
 	triggerLimitHint string
 }
@@ -66,7 +69,7 @@ func (e *APIError) Error() string {
 	return message
 }
 
-func (c *Client) apiError(method, pricingKind string, pricingItem bool, response Response, resp *http.Response) *APIError {
+func (c *Client) apiError(method, pricingKind string, pricingItem bool, quotaKind string, response Response, resp *http.Response) *APIError {
 	apiError := &APIError{
 		Method:     method,
 		StatusCode: response.StatusCode,
@@ -107,6 +110,9 @@ func (c *Client) apiError(method, pricingKind string, pricingItem bool, response
 				apiError.PricingItemNotFound = method == http.MethodGet && pricingItem &&
 					((pricingKind == "aliases" && message == "Pricing Alias not found") ||
 						(pricingKind == "overrides" && message == "Pricing Override not found"))
+				apiError.QuotaItemNotFound = (method == http.MethodGet || method == http.MethodDelete) &&
+					((quotaKind == "limits" && message == "Limit Definition not found") ||
+						(quotaKind == "entitlements" && message == "Entitlement Binding not found"))
 			case resp.StatusCode == http.StatusConflict && envelope.Error.Code == "limit_exceeded":
 				switch message {
 				case "project has reached the maximum of 200 triggers":

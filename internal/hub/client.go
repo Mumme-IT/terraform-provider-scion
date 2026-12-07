@@ -31,6 +31,7 @@ var (
 	ErrInvalidToken    = errors.New("a valid Hub Bearer token is required; supply the token without the Bearer prefix")
 	bearerToken        = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
 	requestIDPattern   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+	canonicalItemUUID  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
 // Client sends requests only to the configured Hub. It is safe for concurrent use.
@@ -127,6 +128,9 @@ type Request struct {
 	// PricingIfMatch is accepted only on individual pricing alias and override
 	// PUT and DELETE requests. It must come from a verified pricing revision.
 	PricingIfMatch *time.Time
+	// EntitlementIfMatch is accepted only on an entitlement item PUT.
+	// It must come from the verified revision in the planned prior state.
+	EntitlementIfMatch *time.Time
 }
 
 // Response contains metadata that callers can use to interpret an API response.
@@ -151,12 +155,21 @@ func (c *Client) Do(ctx context.Context, request Request, result any) (Response,
 		}
 	}
 	pricingKind, pricingItem := pricingRoute(request.Segments)
-	if request.PricingIfMatch != nil {
+	quotaKind := quotaItemRoute(request.Segments)
+	revision := request.PricingIfMatch
+	if revision != nil {
 		if !pricingItem || len(request.Query) != 0 ||
 			(request.Method != http.MethodPut && request.Method != http.MethodDelete) ||
-			!validPricingRevision(*request.PricingIfMatch) {
+			!validTimestampRevision(*revision) {
 			return Response{}, errors.New("a valid pricing timestamp precondition is only allowed on a pricing item PUT or DELETE")
 		}
+	}
+	if at := request.EntitlementIfMatch; at != nil {
+		if quotaKind != "entitlements" || request.Method != http.MethodPut || len(request.Query) != 0 ||
+			!validTimestampRevision(*at) {
+			return Response{}, errors.New("a valid entitlement timestamp precondition is only allowed on an entitlement item PUT")
+		}
+		revision = at
 	}
 	target := appendSegments(c.base, request.Segments)
 	target.RawQuery = request.Query.Encode()
@@ -176,8 +189,8 @@ func (c *Client) Do(ctx context.Context, request Request, result any) (Response,
 	req.GetBody = nil // Do not make a submitted JSON body replayable.
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
-	if request.PricingIfMatch != nil {
-		req.Header.Set("If-Match", `"`+request.PricingIfMatch.UTC().Format(time.RFC3339Nano)+`"`)
+	if revision != nil {
+		req.Header.Set("If-Match", `"`+revision.UTC().Format(time.RFC3339Nano)+`"`)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -194,7 +207,7 @@ func (c *Client) Do(ctx context.Context, request Request, result any) (Response,
 		ETag:       parseETag(resp.Header.Values("ETag")),
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		apiError := c.apiError(request.Method, pricingKind, pricingItem, response, resp)
+		apiError := c.apiError(request.Method, pricingKind, pricingItem, quotaKind, response, resp)
 		response.RequestID = apiError.RequestID
 		return response, apiError
 	}
@@ -219,6 +232,22 @@ func decodeJSONResponse(method string, body io.Reader, result any) error {
 		return errors.New("Hub returned an invalid or unexpected JSON response")
 	}
 	return nil
+}
+
+func quotaItemRoute(segments []string) string {
+	if len(segments) == 3 && segments[0] == "admin" &&
+		(segments[1] == "limits" || segments[1] == "entitlements") && validItemUUID(segments[2]) {
+		return segments[1]
+	}
+	return ""
+}
+
+func validItemUUID(id string) bool {
+	return canonicalItemUUID.MatchString(id) && id != "00000000-0000-0000-0000-000000000000"
+}
+
+func validTimestampRevision(at time.Time) bool {
+	return !at.IsZero() && at.UTC().Year() >= 1 && at.UTC().Year() <= 9999 && at.Nanosecond()%1000 == 0
 }
 
 func validSegment(segment string) bool {

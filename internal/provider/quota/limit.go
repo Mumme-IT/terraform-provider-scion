@@ -25,6 +25,11 @@ type limitModel struct {
 	UpdatedAt    types.String `tfsdk:"updated_at"`
 }
 
+type limitResourceModel struct {
+	limitModel
+	ScopeFingerprint types.String `tfsdk:"scope_fingerprint"`
+}
+
 type limitSettings struct {
 	Name         string `json:"name"`
 	ResourceType string `json:"resourceType"`
@@ -96,6 +101,7 @@ type limitResource struct{ client *hub.Client }
 var (
 	_ resource.ResourceWithConfigure   = (*limitResource)(nil)
 	_ resource.ResourceWithImportState = (*limitResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*limitResource)(nil)
 )
 
 func (*limitResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -106,14 +112,15 @@ func (*limitResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 	resp.Schema = schema.Schema{
 		Description: "Manages one custom Hub limit. Use a single writer. Remove its entitlements before destroying it. System-seeded limits are read-only.",
 		Attributes: map[string]schema.Attribute{
-			"id":            schema.StringAttribute{Computed: true},
-			"name":          schema.StringAttribute{Required: true},
-			"resource_type": schema.StringAttribute{Required: true},
-			"unit":          schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("")},
-			"description":   schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("")},
-			"default_value": schema.Int64Attribute{Required: true, Description: "Nonnegative default. Zero means unlimited."},
-			"system":        schema.BoolAttribute{Computed: true},
-			"updated_at":    schema.StringAttribute{Computed: true},
+			"id":                schema.StringAttribute{Computed: true},
+			"name":              schema.StringAttribute{Required: true},
+			"resource_type":     schema.StringAttribute{Required: true},
+			"unit":              schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("")},
+			"description":       schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("")},
+			"default_value":     schema.Int64Attribute{Required: true, Description: "Nonnegative default. Zero means unlimited."},
+			"system":            schema.BoolAttribute{Computed: true},
+			"updated_at":        schema.StringAttribute{Computed: true},
+			quotaScopeAttribute: quotaScopeSchema(),
 		},
 	}
 }
@@ -122,17 +129,26 @@ func (r *limitResource) Configure(_ context.Context, req resource.ConfigureReque
 	r.client = configureClient(req.ProviderData, &resp.Diagnostics)
 }
 
+func (r *limitResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	planQuotaScope(ctx, r.client, req, resp)
+}
+
 func (r *limitResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	scope, err := hubUserScope(ctx, r.client, "", true)
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot import limit", err.Error())
+		return
+	}
 	item, err := r.readOwned(ctx, req.ID)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot import limit", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, item.model())...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, limitResourceModel{item.model(), types.StringValue(scope)})...)
 }
 
 func (r *limitResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan limitModel
+	var plan limitResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -141,30 +157,41 @@ func (r *limitResource) Create(ctx context.Context, req resource.CreateRequest, 
 		resp.Diagnostics.AddError("Invalid limit settings", err.Error())
 		return
 	}
-	state, err := r.write(ctx, plan, http.MethodPost, "")
+	if err := checkQuotaScope(ctx, r.client, plan.ScopeFingerprint); err != nil {
+		resp.Diagnostics.AddError("Cannot create limit", err.Error())
+		return
+	}
+	state, err := r.write(ctx, plan.limitModel, http.MethodPost, "")
 	if err != nil {
 		writeError(&resp.Diagnostics, "Cannot create limit", http.MethodPost, err)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, limitResourceModel{state, plan.ScopeFingerprint})...)
 }
 
 func (r *limitResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-	var state limitModel
+	var state limitResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	item, err := r.readOwned(ctx, state.ID.ValueString())
-	if err != nil {
+	if err := checkQuotaScope(ctx, r.client, state.ScopeFingerprint); err != nil {
 		resp.Diagnostics.AddError("Cannot read limit", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, item.model())...)
+	item, err := r.readOwned(ctx, state.ID.ValueString())
+	switch err = confirmQuotaAbsence(ctx, r.client, err, state.ID.ValueString(), []string{"admin", "limits"}); {
+	case errors.Is(err, errQuotaItemAbsent):
+		resp.State.RemoveResource(ctx)
+	case err != nil:
+		resp.Diagnostics.AddError("Cannot read limit", err.Error())
+	default:
+		resp.Diagnostics.Append(resp.State.Set(ctx, limitResourceModel{item.model(), state.ScopeFingerprint})...)
+	}
 }
 
 func (r *limitResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var state, plan limitModel
+	var state, plan limitResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
@@ -174,35 +201,54 @@ func (r *limitResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		resp.Diagnostics.AddError("Invalid limit settings", err.Error())
 		return
 	}
-	id := state.ID.ValueString()
-	if err := r.checkCurrent(ctx, state); err != nil {
+	if state.ScopeFingerprint != plan.ScopeFingerprint {
+		resp.Diagnostics.AddError("Cannot update limit", "The planned Hub and identity binding differs from prior state.")
+		return
+	}
+	if err := checkQuotaScope(ctx, r.client, state.ScopeFingerprint); err != nil {
 		resp.Diagnostics.AddError("Cannot update limit", err.Error())
 		return
 	}
-	next, err := r.write(ctx, plan, http.MethodPut, id)
+	id := state.ID.ValueString()
+	if err := r.checkCurrent(ctx, state.limitModel); err != nil {
+		resp.Diagnostics.AddError("Cannot update limit", err.Error())
+		return
+	}
+	next, err := r.write(ctx, plan.limitModel, http.MethodPut, id)
 	if err != nil {
 		writeError(&resp.Diagnostics, "Cannot update limit", http.MethodPut, err)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, next)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, limitResourceModel{next, state.ScopeFingerprint})...)
 }
 
 func (r *limitResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-	var state limitModel
+	var state limitResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.checkCurrent(ctx, state); err != nil {
+	if err := checkQuotaScope(ctx, r.client, state.ScopeFingerprint); err != nil {
 		resp.Diagnostics.AddError("Cannot delete limit", err.Error())
 		return
 	}
 	id := state.ID.ValueString()
+	collection := []string{"admin", "limits"}
+	err := r.checkCurrent(ctx, state.limitModel)
+	err = confirmQuotaAbsence(ctx, r.client, err, id, collection)
+	if errors.Is(err, errQuotaItemAbsent) {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot delete limit", err.Error())
+		return
+	}
 	var bindings struct {
 		Items      []struct{} `json:"items"`
 		TotalCount *int       `json:"totalCount"`
 	}
-	err := send(ctx, r.client, hub.Request{
+	err = send(ctx, r.client, hub.Request{
 		Method: http.MethodGet, Segments: []string{"admin", "limits", id, "entitlements"},
 	}, http.StatusOK, &bindings)
 	if err != nil {
@@ -217,10 +263,11 @@ func (r *limitResource) Delete(ctx context.Context, req resource.DeleteRequest, 
 		resp.Diagnostics.AddError("Cannot delete limit with entitlements", "Remove dependent entitlements through their own lifecycle first.")
 		return
 	}
-	err = send(ctx, r.client, hub.Request{Method: http.MethodDelete, Segments: []string{"admin", "limits", id}}, http.StatusNoContent, nil)
-	if err != nil {
-		writeError(&resp.Diagnostics, "Cannot delete limit", http.MethodDelete, itemError(err))
+	if err := deleteQuotaItem(ctx, r.client, []string{"admin", "limits", id}, collection); err != nil {
+		writeError(&resp.Diagnostics, "Cannot delete limit", http.MethodDelete, err)
+		return
 	}
+	resp.State.RemoveResource(ctx)
 }
 
 func (r *limitResource) readOwned(ctx context.Context, id string) (limitItem, error) {

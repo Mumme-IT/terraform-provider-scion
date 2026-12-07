@@ -56,12 +56,64 @@ func itemError(err error) error {
 	return err
 }
 
+var errQuotaItemAbsent = errors.New("the quota item no longer exists; refresh and plan again")
+
+func quotaItemNotFound(err error) bool {
+	var apiErr *hub.APIError
+	return errors.As(err, &apiErr) && apiErr.QuotaItemNotFound
+}
+
+// After verifying the state binding, require both the pinned item GET error
+// and a matching collection read. The collection uses the same quota.read
+// permission and shows that the scope is accessible and has no such item.
+func confirmQuotaAbsence(ctx context.Context, client *hub.Client, itemErr error, id string, collection []string) error {
+	if !quotaItemNotFound(itemErr) {
+		return itemErr
+	}
+	var list struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+		TotalCount *int `json:"totalCount"`
+	}
+	if err := send(ctx, client, hub.Request{Method: http.MethodGet, Segments: collection}, http.StatusOK, &list); err != nil {
+		return fmt.Errorf("%w; cannot verify the authorized quota collection: %w", itemErr, err)
+	}
+	if list.Items == nil || list.TotalCount == nil || *list.TotalCount != len(list.Items) {
+		return fmt.Errorf("%w; the Hub did not return a complete quota collection", itemErr)
+	}
+	for _, row := range list.Items {
+		if !validID(row.ID) || row.ID == id {
+			return fmt.Errorf("%w; the quota collection does not confirm item absence", itemErr)
+		}
+	}
+	return errQuotaItemAbsent
+}
+
+func deleteQuotaItem(ctx context.Context, client *hub.Client, route, collection []string) error {
+	err := send(ctx, client, hub.Request{Method: http.MethodDelete, Segments: route}, http.StatusNoContent, nil)
+	if err != nil && !quotaItemNotFound(err) {
+		return itemError(err)
+	}
+	err = send(ctx, client, hub.Request{Method: http.MethodGet, Segments: route}, http.StatusOK, nil)
+	if err == nil {
+		return errors.New("the quota item is still present after DELETE")
+	}
+	err = confirmQuotaAbsence(ctx, client, itemError(err), route[len(route)-1], collection)
+	if errors.Is(err, errQuotaItemAbsent) {
+		return nil
+	}
+	return err
+}
+
 func writeError(diags *diag.Diagnostics, summary, operation string, err error) {
 	var apiErr *hub.APIError
 	detail := err.Error()
 	switch {
 	case errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict && operation == http.MethodPost:
 		detail += ". Check the existing item and import it explicitly if it should be managed."
+	case apiErr != nil && apiErr.StatusCode == http.StatusPreconditionFailed && apiErr.Code == "revision_conflict":
+		detail += ". Refresh and review the current item before applying again. The provider did not retry."
 	case apiErr == nil || apiErr.StatusCode >= 500:
 		detail += ". The write outcome may be unknown. Check the Hub before retrying; the provider did not retry."
 	}

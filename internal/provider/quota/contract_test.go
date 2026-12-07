@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
 const (
@@ -23,6 +24,7 @@ const (
 	otherLimitID = "9c61663b-919e-4d86-bc40-bee605a7dbad"
 	bindingID    = "333f11b7-8342-4380-8ca0-927d8fdb77bd"
 	revision     = "2026-04-04T10:00:00Z"
+	quotaUserID  = "be383cf3-ce25-4b08-9b82-d7c501924083"
 )
 
 func TestLimitAndEntitlementDeleteKeepOtherLimit(t *testing.T) {
@@ -38,7 +40,7 @@ func TestLimitAndEntitlementDeleteKeepOtherLimit(t *testing.T) {
 	}
 	binding := map[string]any{"id": bindingID, "limitDefinitionId": limitID, "subjectType": "system_default",
 		"subjectId": "", "scopeType": "system", "scopeId": "", "value": 4, "updatedAt": revision}
-	client := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+	client := quotaFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		lock.Lock()
 		defer lock.Unlock()
 		switch r.Method + " " + r.URL.Path {
@@ -49,11 +51,12 @@ func TestLimitAndEntitlementDeleteKeepOtherLimit(t *testing.T) {
 			writeJSON(w, http.StatusCreated, limit())
 		case "GET /api/v1/admin/limits/" + limitID:
 			if !limitExists {
-				t.Error("unexpected GET of missing limit")
-				w.WriteHeader(http.StatusInternalServerError)
+				quotaNotFound(w, "Limit Definition")
 				return
 			}
 			writeJSON(w, http.StatusOK, limit())
+		case "GET /api/v1/admin/limits":
+			writeJSON(w, http.StatusOK, map[string]any{"items": []any{map[string]any{"id": otherLimitID}}, "totalCount": 1})
 		case "GET /api/v1/admin/limits/" + otherLimitID:
 			writeJSON(w, http.StatusOK, map[string]any{"id": otherLimitID, "name": "neighbor", "resourceType": "agent",
 				"defaultValue": 30, "system": false, "unit": "", "description": "", "updatedAt": revision})
@@ -70,10 +73,14 @@ func TestLimitAndEntitlementDeleteKeepOtherLimit(t *testing.T) {
 			writeJSON(w, http.StatusCreated, binding)
 		case "GET /api/v1/admin/entitlements/" + bindingID:
 			if !bindingExists {
-				t.Error("unexpected GET of missing entitlement")
+				quotaNotFound(w, "Entitlement Binding")
+				return
 			}
 			writeJSON(w, http.StatusOK, binding)
 		case "PUT /api/v1/admin/entitlements/" + bindingID:
+			if r.Header.Get("If-Match") != `"`+revision+`"` {
+				t.Error("entitlement update did not use the prior revision")
+			}
 			expectBody(t, r, map[string]any{"subjectType": "system_default", "subjectId": "",
 				"scopeType": "system", "scopeId": "", "value": float64(6)})
 			binding["value"] = 6
@@ -86,6 +93,9 @@ func TestLimitAndEntitlementDeleteKeepOtherLimit(t *testing.T) {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"items": items, "totalCount": len(items)})
 		case "DELETE /api/v1/admin/entitlements/" + bindingID:
+			if r.Header.Get("If-Match") != "" {
+				t.Error("entitlement DELETE must not send If-Match")
+			}
 			bindingExists = false
 			w.WriteHeader(http.StatusNoContent)
 		case "DELETE /api/v1/admin/limits/" + limitID:
@@ -109,24 +119,24 @@ func TestLimitAndEntitlementDeleteKeepOtherLimit(t *testing.T) {
 
 	limitResource := NewLimitResource().(resource.ResourceWithConfigure)
 	bindingResource := NewEntitlementResource().(resource.ResourceWithConfigure)
-	limitState := createResource(t, client, limitResource, limitModel{
+	limitState := createResource(t, client, limitResource, limitResourceModel{limitModel: limitModel{
 		Name: types.StringValue("owned"), ResourceType: types.StringValue("agent"),
 		Unit: types.StringValue(""), Description: types.StringValue(""), DefaultValue: types.Int64Value(10),
-	})
-	bindingState := createResource(t, client, bindingResource, entitlementModel{
+	}})
+	bindingState := createResource(t, client, bindingResource, entitlementResourceModel{entitlementModel: entitlementModel{
 		LimitID: types.StringValue(limitID), SubjectType: types.StringValue("system_default"),
 		SubjectID: types.StringValue(""), ScopeType: types.StringValue("system"), ScopeID: types.StringValue(""),
 		Value: types.Int64Value(4),
-	})
-	limitState = updateResource(t, limitResource, limitState, limitModel{
+	}})
+	limitState = updateResource(t, limitResource, limitState, limitResourceModel{limitModel: limitModel{
 		Name: types.StringValue("owned"), ResourceType: types.StringValue("agent"),
 		Unit: types.StringValue(""), Description: types.StringValue(""), DefaultValue: types.Int64Value(8),
-	})
-	bindingState = updateResource(t, bindingResource, bindingState, entitlementModel{
+	}})
+	bindingState = updateResource(t, bindingResource, bindingState, entitlementResourceModel{entitlementModel: entitlementModel{
 		LimitID: types.StringValue(limitID), SubjectType: types.StringValue("system_default"),
 		SubjectID: types.StringValue(""), ScopeType: types.StringValue("system"), ScopeID: types.StringValue(""),
 		Value: types.Int64Value(6),
-	})
+	}})
 	refused := deleteResource(t, limitResource, limitState)
 	if !refused.Diagnostics.HasError() {
 		t.Fatal("limit destroy succeeded with a dependent entitlement")
@@ -156,7 +166,7 @@ func TestQuotaImportAndWritesFailClosedOnAmbiguousIdentity(t *testing.T) {
 			// return the same UUID under a different parent or fail outright.
 			var lock sync.Mutex
 			requests := 0
-			client := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+			client := quotaFixture(t, func(w http.ResponseWriter, r *http.Request) {
 				lock.Lock()
 				defer lock.Unlock()
 				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/admin/entitlements/"+bindingID {
@@ -188,7 +198,7 @@ func TestQuotaImportAndWritesFailClosedOnAmbiguousIdentity(t *testing.T) {
 			if imported.Diagnostics.HasError() {
 				t.Fatal(imported.Diagnostics)
 			}
-			var model entitlementModel
+			var model entitlementResourceModel
 			if ds := imported.State.Get(ctx, &model); ds.HasError() ||
 				model.ID.ValueString() != bindingID || model.LimitID.ValueString() != limitID {
 				t.Fatalf("import did not bind both UUIDs: %+v; %v", model, ds)
@@ -213,6 +223,34 @@ func TestQuotaImportAndWritesFailClosedOnAmbiguousIdentity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func quotaFixture(t *testing.T, handler http.HandlerFunc) *hub.Client {
+	return fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if !serveQuotaIdentity(w, r, quotaUserID) {
+			handler(w, r)
+		}
+	})
+}
+
+func serveQuotaIdentity(w http.ResponseWriter, r *http.Request, user string) bool {
+	switch r.Method + " " + r.URL.Path {
+	case "GET /healthz":
+		writeJSON(w, http.StatusOK, map[string]string{"hub_id": "quota-contract-hub"})
+	case "GET /api/v1/auth/me":
+		writeJSON(w, http.StatusOK, map[string]string{
+			"id": user, "principalKind": "user", "credentialKind": "uat", "credentialScope": "hub",
+		})
+	default:
+		return false
+	}
+	return true
+}
+
+func quotaNotFound(w http.ResponseWriter, item string) {
+	writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]string{
+		"code": "not_found", "message": item + " not found",
+	}})
 }
 
 func fixture(t *testing.T, handler http.HandlerFunc) *hub.Client {
@@ -269,6 +307,8 @@ func createResource(t *testing.T, client *hub.Client, r resource.ResourceWithCon
 	if ds := plan.Set(ctx, model); ds.HasError() {
 		t.Fatal(ds)
 	}
+	typ := schema.Schema.Type().TerraformType(ctx)
+	plan = modifyResourcePlan(t, r, tfsdk.State{Schema: schema.Schema, Raw: tftypes.NewValue(typ, nil)}, plan)
 	resp := resource.CreateResponse{State: tfsdk.State{Schema: schema.Schema}}
 	r.Create(ctx, resource.CreateRequest{Plan: plan}, &resp)
 	if resp.Diagnostics.HasError() {
@@ -290,12 +330,26 @@ func updateResource(t *testing.T, r resource.Resource, state tfsdk.State, model 
 	if ds := plan.Set(t.Context(), model); ds.HasError() {
 		t.Fatal(ds)
 	}
+	plan = modifyResourcePlan(t, r, state, plan)
 	resp := resource.UpdateResponse{State: state}
 	r.Update(t.Context(), resource.UpdateRequest{State: state, Plan: plan}, &resp)
 	if resp.Diagnostics.HasError() {
 		t.Fatal(resp.Diagnostics)
 	}
 	return resp.State
+}
+
+func modifyResourcePlan(t *testing.T, r resource.Resource, state tfsdk.State, plan tfsdk.Plan) tfsdk.Plan {
+	t.Helper()
+	if modifier, ok := r.(resource.ResourceWithModifyPlan); ok {
+		modified := resource.ModifyPlanResponse{Plan: plan}
+		modifier.ModifyPlan(t.Context(), resource.ModifyPlanRequest{State: state, Plan: plan}, &modified)
+		if modified.Diagnostics.HasError() {
+			t.Fatal(modified.Diagnostics)
+		}
+		return modified.Plan
+	}
+	return plan
 }
 
 func readDataSource(t *testing.T, client *hub.Client, source datasource.DataSource, model any) (tfsdk.State, diag.Diagnostics) {

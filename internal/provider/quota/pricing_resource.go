@@ -3,8 +3,6 @@ package quota
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -278,33 +276,7 @@ func (r *pricingResource[M]) matchesPlan(next, plan M) bool {
 }
 
 func (r *pricingResource[M]) scope(ctx context.Context, expected string) (string, error) {
-	if r.client == nil {
-		return "", errors.New("configure the Scion provider before accessing the Hub")
-	}
-	ns, err := r.client.ScopeFingerprint(ctx)
-	if err != nil {
-		return "", fmt.Errorf("cannot verify the Hub: %w", err)
-	}
-	var user struct {
-		ID        string `json:"id"`
-		Principal string `json:"principalKind"`
-		Kind      string `json:"credentialKind"`
-		Scope     string `json:"credentialScope"`
-	}
-	err = send(ctx, r.client, hub.Request{Method: http.MethodGet, Segments: []string{"auth", "me"}}, http.StatusOK, &user)
-	if err != nil {
-		return "", fmt.Errorf("cannot verify the Hub user: %w", err)
-	}
-	if !validID(user.ID) || user.Principal != "user" || user.Scope != "hub" ||
-		(user.Kind != "uat" && user.Kind != "interactive") {
-		return "", errors.New("the Hub did not confirm a Hub-scoped user credential")
-	}
-	sum := sha256.Sum256([]byte(ns + "/" + user.ID))
-	scope := hex.EncodeToString(sum[:])
-	if expected != "" && expected != scope {
-		return "", errors.New("the Hub HTTPS namespace, reported Hub ID, or Hub user differs from existing state")
-	}
-	return scope, nil
+	return hubUserScope(ctx, r.client, expected, false)
 }
 
 func (r *pricingResource[M]) route(id string) []string {
