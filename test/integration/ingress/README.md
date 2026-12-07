@@ -14,4 +14,4 @@ Die Ausgabe trennt lokal signierte Zustellungen, Worker-Ergebnisse und Simulatio
 
 Bei einem gültigen Match versucht die echte Aktion einen Dispatch. Absichtlich ist kein Broker eingerichtet. Der erwartete Nachweis ist ein korrelierter Fire mit `status=failed` und fehlendem Broker als Ursache. Scion zählt in `event.fireCount` nur erfolgreiche Fires. Deshalb kann `fireCount` auch bei einem vorhandenen fehlgeschlagenen Fire `0` sein. Die Baseline trifft keine Aussage über einen erfolgreichen Agentenstart.
 
-Diese Baseline erstellt den Trigger ohne Terraform und benötigt T04 nicht. Die integrierte Abnahme muss noch mit dem über T04 angelegten Trigger laufen. Die echte GitHub-App, der ausführende Broker und die geschützte Sandbox gehören zu T07.
+Diese Baseline erstellt den Trigger ohne Terraform und benötigt T04 nicht. Ein vollständig bestandener Lauf ist noch nicht belegt. Die integrierte Abnahme mit einem über T04 angelegten Trigger und die Prüfung mit echter GitHub-App und ausführendem Broker bleiben offen.
