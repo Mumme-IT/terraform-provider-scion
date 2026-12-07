@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/adminsettings"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/agent"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/broker"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/catalog"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/credentials"
@@ -21,6 +22,7 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/quota"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/ruleproposal"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/schedule"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/scheduledevent"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/scim"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/serviceaccount"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/systemone"
@@ -43,6 +45,8 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		adminsettings.NewProjectDefaultsDataSource,
 		adminsettings.NewServerConfigSchemaDataSource,
 		adminsettings.NewServerConfigSectionDataSource,
+		agent.NewDataSource,
+		agent.NewListDataSource,
 		broker.NewRuntimeBrokerDataSource,
 		broker.NewRuntimeBrokersDataSource,
 		catalog.NewCatalogDiscoveryDataSource,
@@ -91,6 +95,8 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		schedule.NewDataSource,
 		schedule.NewHistoryDataSource,
 		schedule.NewListDataSource,
+		scheduledevent.NewDataSource,
+		scheduledevent.NewListDataSource,
 		scim.NewConfigDataSource,
 		scim.NewSCMProvidersDataSource,
 		scim.NewTokensDataSource,
@@ -111,6 +117,7 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 }
 
 func (*scionProvider) Resources(context.Context) []func() resource.Resource {
+	// Agent definitions stay unregistered until workspace and branch deletion has been verified.
 	return []func() resource.Resource{
 		adminsettings.NewAllowListEntryResource,
 		adminsettings.NewLifecycleHookResource,
@@ -145,6 +152,9 @@ func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 
 func (*scionProvider) Actions(context.Context) []func() action.Action {
 	return []func() action.Action{
+		agent.NewRestart,
+		agent.NewStart,
+		agent.NewStop,
 		broker.NewRuntimeBrokerUpdateAction,
 		githubapp.NewDiscoverInstallationsAction,
 		githubapp.NewSyncPermissionsAction,
@@ -161,6 +171,8 @@ func (*scionProvider) Actions(context.Context) []func() action.Action {
 		schedule.NewPauseAction,
 		schedule.NewResumeAction,
 		schedule.NewRunAction,
+		scheduledevent.NewCancelAction,
+		scheduledevent.NewCreateAction,
 		scim.NewConfigSetAction,
 		scim.NewTokenRevokeAction,
 		serviceaccount.NewVerifyAction,
