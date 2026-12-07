@@ -75,6 +75,68 @@ func (fixtureProvider) Actions(context.Context) []func() action.Action {
 	return []func() action.Action{NewAccessTokenRevokeAction, NewUserSettingsSetAction}
 }
 
+func TestTerraformAuthScopesSeparateCatalogFromEligibility(t *testing.T) {
+	for _, credential := range []string{"dev", "uat"} {
+		t.Run(credential, func(t *testing.T) {
+			write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected mutation: %s %s", r.Method, r.URL.Path)
+				}
+				switch r.URL.Path {
+				case "/api/v1/auth/me":
+					principal := "user"
+					if credential == "dev" {
+						principal = "dev"
+					}
+					fmt.Fprintf(w, `{"id":%q,"principalKind":%q,"credentialKind":%q,"credentialScope":"hub"}`, callerID, principal, credential)
+				case "/api/v1/auth/scopes":
+					var eligibility string
+					if r.URL.RawQuery != "" {
+						if credential != "dev" || r.URL.Query().Get("boundary") != "project" || r.URL.Query().Get("projectId") != otherID {
+							t.Errorf("unexpected eligibility request: %s", r.URL.RawQuery)
+						}
+						eligibility = fmt.Sprintf(`,"eligibility":{"eligible":true,"boundary":{"kind":"project","projectId":%q}}`, otherID)
+					}
+					fmt.Fprintf(w, `{"scopes":[{"id":"agent:read","permissionId":"agent.read","allowedBoundaries":["hub","project"]%s}],"aliases":[{"id":"agent:observe","expands_to":["agent:read"]%s}]}`, eligibility, eligibility)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			})
+			write(`
+data "scion_auth_identity" "mine" {}
+data "scion_auth_scopes" "catalog" {}
+output "kind" {
+  value = data.scion_auth_identity.mine.credential_kind
+}
+output "selectors" {
+  value = data.scion_auth_scopes.catalog.aliases[0].expands_to
+}
+`)
+			out, err := run("plan", "-no-color")
+			if err != nil || !strings.Contains(out, `"`+credential+`"`) || !strings.Contains(out, `"agent:read"`) {
+				t.Fatalf("expected credential kind and scope catalog: %v\n%s", err, out)
+			}
+			write(fmt.Sprintf(`
+data "scion_auth_scopes" "eligible" {
+  project_id = %q
+}
+output "boundary" {
+  value = data.scion_auth_scopes.eligible.scopes[0].eligibility.boundary.project_id
+}
+`, otherID))
+			out, err = run("plan", "-no-color")
+			if credential == "uat" {
+				if err == nil || !strings.Contains(out, "session credential") {
+					t.Fatalf("expected limited credentials to be catalog-only: %v\n%s", err, out)
+				}
+			} else if err != nil || !strings.Contains(out, otherID) {
+				t.Fatalf("expected eligibility for the requested project: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
 func TestTerraformOwnSettings(t *testing.T) {
 	var writes int
 	write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {

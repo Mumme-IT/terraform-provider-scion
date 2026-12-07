@@ -86,9 +86,6 @@ func (r *userResource) create(ctx context.Context, plan *userState) error {
 	if err != nil {
 		return err
 	}
-	if me.CredentialKind == "dev" {
-		return errors.New("the Hub does not support user provisioning with dev authentication")
-	}
 	body := struct {
 		Email       string `json:"email"`
 		DisplayName string `json:"displayName,omitempty"`

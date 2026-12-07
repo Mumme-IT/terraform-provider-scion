@@ -27,7 +27,7 @@ func (c connection) hubUser(ctx context.Context, expected string) (authIdentity,
 	if err != nil {
 		return me, err
 	}
-	if me.CredentialScope != "hub" || !slices.Contains([]string{"interactive", "dev", "uat"}, me.CredentialKind) {
+	if me.CredentialScope != "hub" || (me.CredentialKind != "interactive" && me.CredentialKind != "uat") {
 		return me, errors.New("this operation requires an authenticated user credential scoped to the Hub")
 	}
 	return me, nil

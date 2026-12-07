@@ -103,6 +103,10 @@ type authIdentity struct {
 	Preferences     *preferences `json:"preferences" tfsdk:"-"`
 }
 
+func (me authIdentity) interactiveUser() bool {
+	return me.PrincipalKind == "user" && me.CredentialKind == "interactive" && me.CredentialScope == "hub"
+}
+
 func (c connection) identity(ctx context.Context) (authIdentity, error) {
 	var me authIdentity
 	if err := c.get(ctx, []string{"auth", "me"}, &me); err != nil {
@@ -122,8 +126,8 @@ func (c connection) userIdentity(ctx context.Context, expected string, sessionOn
 	if me.PrincipalKind != "user" || expected != "" && me.ID != expected {
 		return me, errors.New("the authenticated Hub user does not match the requested user")
 	}
-	if sessionOnly && (me.CredentialScope != "hub" || me.CredentialKind != "interactive" && me.CredentialKind != "dev") {
-		return me, errors.New("this operation requires an existing Hub session credential")
+	if sessionOnly && !me.interactiveUser() {
+		return me, errors.New("this operation requires an existing Hub session credential for a user")
 	}
 	return me, nil
 }

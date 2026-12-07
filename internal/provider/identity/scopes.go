@@ -100,8 +100,13 @@ func readAuthScopes(ctx context.Context, c connection, model *authScopesModel) e
 		if !validBoundary(boundary) {
 			return errors.New("use boundary hub without project_id, or project with a canonical project_id")
 		}
-		if _, err := c.userIdentity(ctx, "", true); err != nil {
+		me, err := c.identity(ctx)
+		if err != nil {
 			return err
+		}
+		dev := me.PrincipalKind == "dev" && me.CredentialKind == "dev" && me.CredentialScope == "hub"
+		if !me.interactiveUser() && !dev {
+			return errors.New("scope eligibility requires an existing Hub session credential or dev credential")
 		}
 		query.Set("boundary", boundary.Kind)
 		if boundary.ProjectID != "" {
