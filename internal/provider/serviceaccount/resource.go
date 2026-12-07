@@ -19,7 +19,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-const userImportOnly = "The baseline has no user-scoped registration create endpoint. Import an existing registration. Terraform cannot replace a user registration."
+const (
+	userImportOnly               = "The baseline has no user-scoped registration create endpoint. Import an existing registration. Terraform cannot replace a user registration."
+	endpointFingerprintAttribute = "endpoint_fingerprint"
+)
 
 // NewResource returns the resource for a Scion GCP service account registration.
 func NewResource() resource.Resource {
@@ -51,6 +54,7 @@ type resourceModel struct {
 	selector
 	metadata
 	AuthenticatedUserID types.String `tfsdk:"authenticated_user_id"`
+	EndpointFingerprint types.String `tfsdk:"endpoint_fingerprint"`
 }
 
 func readMetadata(ctx context.Context, item registration) (metadata, diag.Diagnostics) {
@@ -99,6 +103,10 @@ func (*registrationResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"verified":              schema.BoolAttribute{Computed: true, Description: "Whether the Hub last verified impersonation."},
 			"verification_status":   schema.StringAttribute{Computed: true, Description: "Last recorded verification status: unverified, verified, or failed."},
 			"authenticated_user_id": schema.StringAttribute{Computed: true, Description: "Hub user that created or imported this Terraform binding."},
+			endpointFingerprintAttribute: schema.StringAttribute{
+				Computed:    true,
+				Description: "Fingerprint of the normalized Hub API endpoint for this Terraform binding, without credentials.",
+			},
 		},
 	}
 }
@@ -128,7 +136,19 @@ func validateRegistration(config resourceModel, diagnostics *diag.Diagnostics) {
 	}
 }
 
-func (*registrationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+func (r *registrationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	var prior resourceModel
+	hasState := !req.State.Raw.IsNull()
+	if hasState {
+		resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if err := r.verifyEndpoint(prior.EndpointFingerprint); err != nil {
+			resp.Diagnostics.AddError("Cannot plan GCP registration", err.Error())
+			return
+		}
+	}
 	if req.Plan.Raw.IsNull() {
 		return
 	}
@@ -137,24 +157,22 @@ func (*registrationResource) ModifyPlan(ctx context.Context, req resource.Modify
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if req.State.Raw.IsNull() {
+	if !hasState {
 		if config.Scope.ValueString() == userScope {
 			resp.Diagnostics.AddError("User registration cannot be created or replaced", userImportOnly)
+			return
 		}
-		return
-	}
-	var prior resourceModel
-	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	if config.Scope.ValueString() != userScope && prior.Scope.ValueString() != userScope {
-		return
-	}
-	if !config.Scope.Equal(prior.Scope) || !config.ScopeID.Equal(prior.ScopeID) || !config.Email.Equal(prior.Email) ||
-		configuredChange(config.Project, prior.Project) || configuredChange(config.DisplayName, prior.DisplayName) ||
-		configuredChange(config.DefaultScopes, prior.DefaultScopes) {
+	} else if (config.Scope.ValueString() == userScope || prior.Scope.ValueString() == userScope) &&
+		(!config.Scope.Equal(prior.Scope) || !config.ScopeID.Equal(prior.ScopeID) || !config.Email.Equal(prior.Email) ||
+			configuredChange(config.Project, prior.Project) || configuredChange(config.DisplayName, prior.DisplayName) ||
+			configuredChange(config.DefaultScopes, prior.DefaultScopes)) {
 		resp.Diagnostics.AddError("User registration cannot be created or replaced", userImportOnly)
+		return
+	}
+	// Bind the create step of saved replacements, including create-before-destroy.
+	if r.client != nil {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(endpointFingerprintAttribute),
+			types.StringValue(r.client.EndpointFingerprint()))...)
 	}
 }
 
@@ -180,6 +198,12 @@ func (r *registrationResource) Create(ctx context.Context, req resource.CreateRe
 	if target.scope == userScope {
 		resp.Diagnostics.AddError("User registration cannot be created", userImportOnly)
 		return
+	}
+	if !plan.EndpointFingerprint.IsNull() && !plan.EndpointFingerprint.IsUnknown() {
+		if err := r.verifyEndpoint(plan.EndpointFingerprint); err != nil {
+			resp.Diagnostics.AddError("Cannot create GCP registration", err.Error())
+			return
+		}
 	}
 	caller, err := readCaller(ctx, r.client, target, "")
 	if err != nil {
@@ -222,7 +246,7 @@ func (r *registrationResource) Create(ctx context.Context, req resource.CreateRe
 			fmt.Sprintf("Check the existing registration and import %s if it is the intended account.", target))
 		return
 	}
-	saveRegistration(ctx, &resp.Diagnostics, &resp.State, target, caller, item, plan.DefaultScopes)
+	r.saveRegistration(ctx, &resp.Diagnostics, &resp.State, target, caller, item, plan.DefaultScopes)
 	if created.VerificationFailed {
 		resp.Diagnostics.AddWarning("Registration created but the Hub could not verify impersonation",
 			"The Hub retained the registration. Fix the impersonation configuration before invoking scion_gcp_service_account_verify.")
@@ -264,7 +288,7 @@ func (r *registrationResource) Read(ctx context.Context, req resource.ReadReques
 		resp.State.RemoveResource(ctx)
 		return
 	}
-	saveRegistration(ctx, &resp.Diagnostics, &resp.State, target, caller, item, types.ListNull(types.StringType))
+	r.saveRegistration(ctx, &resp.Diagnostics, &resp.State, target, caller, item, types.ListNull(types.StringType))
 }
 
 func (*registrationResource) Update(_ context.Context, _ resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -346,10 +370,10 @@ func (r *registrationResource) ImportState(ctx context.Context, req resource.Imp
 		resp.Diagnostics.AddError("Cannot import GCP registration", fmt.Sprintf("%s: %s", target, err))
 		return
 	}
-	saveRegistration(ctx, &resp.Diagnostics, &resp.State, target, caller, item, types.ListNull(types.StringType))
+	r.saveRegistration(ctx, &resp.Diagnostics, &resp.State, target, caller, item, types.ListNull(types.StringType))
 }
 
-func saveRegistration(ctx context.Context, diagnostics *diag.Diagnostics, state *tfsdk.State, target locator, caller string, item registration, plannedScopes types.List) {
+func (r *registrationResource) saveRegistration(ctx context.Context, diagnostics *diag.Diagnostics, state *tfsdk.State, target locator, caller string, item registration, plannedScopes types.List) {
 	values, readDiagnostics := readMetadata(ctx, item)
 	diagnostics.Append(readDiagnostics...)
 	if diagnostics.HasError() {
@@ -368,10 +392,28 @@ func saveRegistration(ctx context.Context, diagnostics *diag.Diagnostics, state 
 		selector:            selector{ID: types.StringValue(target.id), Scope: types.StringValue(target.scope), ScopeID: scopeID},
 		metadata:            values,
 		AuthenticatedUserID: types.StringValue(caller),
+		EndpointFingerprint: types.StringValue(r.client.EndpointFingerprint()),
 	})...)
 }
 
+func (r *registrationResource) verifyEndpoint(fingerprint types.String) error {
+	stored := fingerprint.ValueString()
+	if stored == "" {
+		return errors.New("the state has no verified Hub API endpoint; verify the original Hub and scoped registration ID, then remove the state binding and re-import the registration from that Hub")
+	}
+	if r.client == nil {
+		return errors.New("no configured Scion Hub client")
+	}
+	if stored != r.client.EndpointFingerprint() {
+		return errors.New("the configured Hub API endpoint does not match the endpoint recorded for this registration; restore the original endpoint before continuing")
+	}
+	return nil
+}
+
 func (r *registrationResource) resolveBinding(ctx context.Context, state resourceModel) (locator, string, error) {
+	if err := r.verifyEndpoint(state.EndpointFingerprint); err != nil {
+		return locator{}, "", err
+	}
 	target, err := state.locator()
 	if err != nil {
 		return locator{}, "", err

@@ -26,14 +26,16 @@ import (
 )
 
 const (
-	fixtureProvider = "registry.terraform.io/mumme-it/scion"
-	fixtureUser     = "00000000-0000-0000-0000-000000000001"
-	fixtureProject  = "00000000-0000-0000-0000-000000000002"
-	fixtureUserSA   = "00000000-0000-0000-0000-000000000003"
-	fixtureEmail    = "worker@gcp-project.iam.gserviceaccount.com"
-	fixtureFlat     = "/api/v1/gcp-service-accounts"
-	fixtureNested   = "/api/v1/projects/" + fixtureProject + "/gcp-service-accounts"
-	cloudScope      = "https://www.googleapis.com/auth/cloud-platform"
+	fixtureProvider     = "registry.terraform.io/mumme-it/scion"
+	fixtureUser         = "00000000-0000-0000-0000-000000000001"
+	fixtureProject      = "00000000-0000-0000-0000-000000000002"
+	fixtureUserSA       = "00000000-0000-0000-0000-000000000003"
+	fixtureEmail        = "worker@gcp-project.iam.gserviceaccount.com"
+	fixtureFlat         = "/api/v1/gcp-service-accounts"
+	fixtureNested       = "/api/v1/projects/" + fixtureProject + "/gcp-service-accounts"
+	fixtureToken        = "fixture-token"
+	fixtureRotatedToken = "fixture-rotated-token"
+	cloudScope          = "https://www.googleapis.com/auth/cloud-platform"
 )
 
 // TestMain lets the Terraform CLI launch this binary as an isolated fixture
@@ -60,7 +62,7 @@ func (fixtureScion) Schema(_ context.Context, _ provider.SchemaRequest, resp *pr
 }
 
 func (fixtureScion) Configure(_ context.Context, _ provider.ConfigureRequest, resp *provider.ConfigureResponse) {
-	client, err := hub.New(os.Getenv("SCION_K03_FIXTURE_ENDPOINT"), "fixture-token")
+	client, err := hub.New(os.Getenv("SCION_K03_FIXTURE_ENDPOINT"), os.Getenv("SCION_K03_FIXTURE_TOKEN"))
 	if err != nil {
 		resp.Diagnostics.AddError("Fixture client", err.Error())
 		return
@@ -116,7 +118,7 @@ func (f *fixtureHub) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, r.Method+" "+r.URL.RequestURI())
-	if r.Header.Get("Authorization") != "Bearer fixture-token" {
+	if token := r.Header.Get("Authorization"); token != "Bearer "+fixtureToken && token != "Bearer "+fixtureRotatedToken {
 		f.t.Error("missing the fixture Bearer token")
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -224,11 +226,15 @@ func (f *fixtureHub) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *fixtureHub) writes() []string {
+func (f *fixtureHub) calls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return slices.Clone(f.requests)
+}
+
+func (f *fixtureHub) writes() []string {
 	var writes []string
-	for _, line := range f.requests {
+	for _, line := range f.calls() {
 		if !strings.HasPrefix(line, "GET ") {
 			writes = append(writes, line)
 		}
@@ -263,7 +269,7 @@ func (f *fixtureHub) client() *hub.Client {
 	f.t.Helper()
 	certs := x509.NewCertPool()
 	certs.AddCert(f.server.Certificate())
-	client, err := hub.NewWithRootCAs(f.server.URL, "fixture-token", certs)
+	client, err := hub.NewWithRootCAs(f.server.URL, fixtureToken, certs)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -291,13 +297,19 @@ func terraformCLI(t *testing.T, f *fixtureHub) terraformFixture {
 		"#!/bin/sh\nexec \"$SCION_K03_FIXTURE_TEST_BINARY\" \"$@\"\n", 0700)
 	cliConfig := filepath.Join(dir, "terraform.rc")
 	writeTestFile(t, cliConfig, fmt.Sprintf("provider_installation {\n dev_overrides { %q = %q }\n direct {}\n}\n", fixtureProvider, dir), 0600)
-	certPath := filepath.Join(dir, "root.pem")
+	tf := terraformFixture{t: t, exe: terraform, dir: dir, env: append(os.Environ(),
+		"TF_CLI_CONFIG_FILE="+cliConfig, "CHECKPOINT_DISABLE=1", "SCION_K03_FIXTURE_PROVIDER=1",
+		"SCION_K03_FIXTURE_TEST_BINARY="+testBinary, "SCION_K03_FIXTURE_TOKEN="+fixtureToken)}
+	return tf.withHub(f)
+}
+
+func (tf terraformFixture) withHub(f *fixtureHub) terraformFixture {
+	tf.t.Helper()
+	certPath := filepath.Join(tf.t.TempDir(), "root.pem")
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.server.Certificate().Raw})
-	writeTestFile(t, certPath, string(cert), 0600)
-	return terraformFixture{t: t, exe: terraform, dir: dir, env: append(os.Environ(),
-		"TF_CLI_CONFIG_FILE="+cliConfig, "CHECKPOINT_DISABLE=1", "SSL_CERT_FILE="+certPath,
-		"SCION_K03_FIXTURE_PROVIDER=1", "SCION_K03_FIXTURE_ENDPOINT="+f.server.URL,
-		"SCION_K03_FIXTURE_TEST_BINARY="+testBinary)}
+	writeTestFile(tf.t, certPath, string(cert), 0600)
+	tf.env = append(slices.Clone(tf.env), "SSL_CERT_FILE="+certPath, "SCION_K03_FIXTURE_ENDPOINT="+f.server.URL)
+	return tf
 }
 
 func (tf terraformFixture) config(body string) {
