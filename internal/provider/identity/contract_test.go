@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -160,8 +161,9 @@ func TestTerraformOwnSettings(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
+	supportsActions := terraformSupportsActions(t, run)
 	for _, owner := range []string{otherID, callerID} {
-		write(fmt.Sprintf(`
+		config := fmt.Sprintf(`
 data "scion_auth_identity" "mine" {}
 data "scion_user_settings" "mine" {
   user_id = %q
@@ -169,29 +171,36 @@ data "scion_user_settings" "mine" {
 output "theme" {
   value = data.scion_user_settings.mine.preferences.theme
 }
+`, owner)
+		if supportsActions {
+			config += fmt.Sprintf(`
 action "scion_user_settings_set" "mine" {
   config {
     user_id = %q
     preselect_recommended_choices = false
   }
 }
-`, owner, owner))
+`, owner)
+		}
+		write(config)
 		out, err := run("plan", "-no-color")
 		if owner == otherID {
 			if err == nil || !strings.Contains(out, "does not match") || writes.Load() != 0 {
 				t.Fatalf("expected identity mismatch: %v\n%s", err, out)
 			}
-			out, err = run("apply", "-no-color", "-auto-approve", "-invoke=action.scion_user_settings_set.mine")
-			if err == nil || !strings.Contains(out, "does not match") || writes.Load() != 0 {
-				t.Fatalf("expected action identity mismatch: %v\n%s", err, out)
-			}
-			continue
-		}
-		if err != nil || !strings.Contains(out, `"dark"`) || writes.Load() != 0 {
+		} else if err != nil || !strings.Contains(out, `"dark"`) || writes.Load() != 0 {
 			t.Fatalf("expected a read without a write: %v\n%s", err, out)
 		}
+		if !supportsActions {
+			continue
+		}
 		out, err = run("apply", "-no-color", "-auto-approve", "-invoke=action.scion_user_settings_set.mine")
-		if err != nil || writes.Load() != 1 {
+		if owner == otherID {
+			if err == nil || !strings.Contains(out, "Cannot set Scion user settings") ||
+				!strings.Contains(out, "does not match") || writes.Load() != 0 {
+				t.Fatalf("expected action identity mismatch: %v\n%s", err, out)
+			}
+		} else if err != nil || writes.Load() != 1 {
 			t.Fatalf("expected one explicit settings write: %v\n%s", err, out)
 		}
 	}
@@ -596,6 +605,28 @@ func terraformFixture(t *testing.T, handler http.HandlerFunc) (writeConfig func(
 		}
 }
 
+func terraformSupportsActions(t *testing.T, run func(...string) (string, error)) bool {
+	t.Helper()
+	out, err := run("version", "-json")
+	if err != nil {
+		t.Fatalf("terraform version failed: %v\n%s", err, out)
+	}
+	var version struct {
+		Terraform string `json:"terraform_version"`
+	}
+	if err := json.Unmarshal([]byte(out), &version); err != nil {
+		t.Fatalf("cannot read Terraform version: %v", err)
+	}
+	majorText, rest, _ := strings.Cut(version.Terraform, ".")
+	minorText, _, _ := strings.Cut(rest, ".")
+	major, majorErr := strconv.Atoi(majorText)
+	minor, minorErr := strconv.Atoi(minorText)
+	if majorErr != nil || minorErr != nil {
+		t.Fatalf("unrecognized Terraform version %q", version.Terraform)
+	}
+	return major > 1 || (major == 1 && minor >= 14)
+}
+
 func TestTerraformAccessTokenMetadataAndExplicitRevoke(t *testing.T) {
 	for _, credential := range []string{"interactive", "uat"} {
 		t.Run(credential, func(t *testing.T) {
@@ -617,32 +648,44 @@ func TestTerraformAccessTokenMetadataAndExplicitRevoke(t *testing.T) {
 					w.WriteHeader(http.StatusNotFound)
 				}
 			})
-			write(fmt.Sprintf(`
+			supportsActions := terraformSupportsActions(t, run)
+			config := fmt.Sprintf(`
 data "scion_access_tokens" "mine" {
   user_id = %q
 }
 output "tokens" {
   value = data.scion_access_tokens.mine.items
 }
+`, callerID)
+			if supportsActions {
+				config += fmt.Sprintf(`
 action "scion_access_token_revoke" "one" {
   config {
     user_id = %q
     token_id = %q
   }
 }
-`, callerID, callerID, tokenID))
+`, callerID, tokenID)
+			}
+			write(config)
 			out, err := run("plan", "-no-color")
 			if credential == "uat" {
 				if err == nil || !strings.Contains(out, "session credential") || revokeRequests.Load() != 0 {
 					t.Fatalf("expected a refusal for the limited credential: %v\n%s", err, out)
 				}
-				return
-			}
-			if err != nil || !strings.Contains(out, tokenID) || strings.Contains(out, "canary") || revokeRequests.Load() != 0 {
+			} else if err != nil || !strings.Contains(out, tokenID) || strings.Contains(out, "canary") || revokeRequests.Load() != 0 {
 				t.Fatalf("expected metadata only and no mutations: %v\n%s", err, out)
 			}
+			if !supportsActions {
+				return
+			}
 			out, err = run("apply", "-no-color", "-auto-approve", "-invoke=action.scion_access_token_revoke.one")
-			if err != nil || revokeRequests.Load() != 1 {
+			if credential == "uat" {
+				if err == nil || !strings.Contains(out, "Cannot revoke Scion access token") ||
+					!strings.Contains(out, "session credential") || revokeRequests.Load() != 0 {
+					t.Fatalf("expected revocation refusal for the limited credential: %v\n%s", err, out)
+				}
+			} else if err != nil || revokeRequests.Load() != 1 {
 				t.Fatalf("expected one explicit revocation: %v\n%s", err, out)
 			}
 		})
