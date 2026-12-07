@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net/http"
@@ -63,11 +64,67 @@ func (fixtureProvider) Configure(_ context.Context, _ provider.ConfigureRequest,
 }
 
 func (fixtureProvider) DataSources(context.Context) []func() datasource.DataSource {
-	return []func() datasource.DataSource{NewAccessTokensDataSource}
+	return []func() datasource.DataSource{NewAccessTokensDataSource, NewAuthIdentityDataSource, NewUserSettingsDataSource, NewAuthScopesDataSource}
 }
 
 func (fixtureProvider) Actions(context.Context) []func() action.Action {
-	return []func() action.Action{NewAccessTokenRevokeAction}
+	return []func() action.Action{NewAccessTokenRevokeAction, NewUserSettingsSetAction}
+}
+
+func TestTerraformOwnSettings(t *testing.T) {
+	var writes int
+	write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/auth/me":
+			fmt.Fprintf(w, `{"id":%q,"principalKind":"user","credentialKind":"interactive","credentialScope":"hub","preferences":{"theme":"dark"}}`, callerID)
+		case "PATCH /api/v1/users/" + callerID:
+			writes++
+			var body map[string]map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil ||
+				len(body) != 1 || len(body["preferences"]) != 1 || body["preferences"]["preselectRecommendedChoices"] != false {
+				t.Errorf("unexpected settings PATCH: %v, %v", body, err)
+			}
+			fmt.Fprintf(w, `{"id":%q,"preferences":{"theme":"dark"}}`, callerID)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	for _, owner := range []string{otherID, callerID} {
+		write(fmt.Sprintf(`
+data "scion_auth_identity" "mine" {}
+data "scion_user_settings" "mine" {
+  user_id = %q
+}
+output "theme" {
+  value = data.scion_user_settings.mine.preferences.theme
+}
+action "scion_user_settings_set" "mine" {
+  config {
+    user_id = %q
+    preselect_recommended_choices = false
+  }
+}
+`, owner, owner))
+		out, err := run("plan", "-no-color")
+		if owner == otherID {
+			if err == nil || !strings.Contains(out, "does not match") || writes != 0 {
+				t.Fatalf("expected identity mismatch: %v\n%s", err, out)
+			}
+			out, err = run("apply", "-no-color", "-auto-approve", "-invoke=action.scion_user_settings_set.mine")
+			if err == nil || !strings.Contains(out, "does not match") || writes != 0 {
+				t.Fatalf("expected action identity mismatch: %v\n%s", err, out)
+			}
+			continue
+		}
+		if err != nil || !strings.Contains(out, `"dark"`) || writes != 0 {
+			t.Fatalf("expected a read without a write: %v\n%s", err, out)
+		}
+		out, err = run("apply", "-no-color", "-auto-approve", "-invoke=action.scion_user_settings_set.mine")
+		if err != nil || writes != 1 {
+			t.Fatalf("expected one explicit settings write: %v\n%s", err, out)
+		}
+	}
 }
 
 func (fixtureProvider) Resources(context.Context) []func() resource.Resource { return nil }
