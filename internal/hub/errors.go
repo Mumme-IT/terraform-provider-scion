@@ -21,6 +21,10 @@ type APIError struct {
 	Code       string
 	RequestID  string
 	RetryAfter *time.Duration // Nil when the header is absent or invalid.
+
+	// TriggerNotFound matches the pinned Hub's 404 error signature for a trigger.
+	// It is not proof of absence without a trigger item GET in a verified scope.
+	TriggerNotFound bool
 }
 
 func (e *APIError) Error() string {
@@ -61,18 +65,23 @@ func (c *Client) apiError(method string, response Response, resp *http.Response)
 		return apiError
 	}
 
-	// Hub messages and details can contain request values or upstream text.
-	// Decode only machine-readable fields, and never keep the raw response.
+	// Use the message only for exact classification. Hub messages and details
+	// may carry request values or upstream text, so never expose them.
 	var envelope struct {
 		Error struct {
-			Code      string `json:"code"`
-			RequestID string `json:"requestId"`
+			Code      string          `json:"code"`
+			Message   json.RawMessage `json:"message"`
+			RequestID string          `json:"requestId"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(data, &envelope) == nil {
 		apiError.Code = c.safeIdentifier(envelope.Error.Code, errorCodePattern)
 		if apiError.RequestID == "" {
 			apiError.RequestID = c.safeIdentifier(envelope.Error.RequestID, requestIDPattern)
+		}
+		if resp.StatusCode == http.StatusNotFound && envelope.Error.Code == "not_found" {
+			var message string
+			apiError.TriggerNotFound = json.Unmarshal(envelope.Error.Message, &message) == nil && message == "Trigger not found"
 		}
 	}
 	return apiError

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -117,6 +118,7 @@ type Request struct {
 type Response struct {
 	StatusCode int
 	RequestID  string
+	ETag       *int64 // Nil unless the Hub sends one quoted, canonical decimal revision.
 }
 
 // Do sends one Hub request. A non-nil result must point to a JSON decode target
@@ -162,6 +164,7 @@ func (c *Client) Do(ctx context.Context, request Request, result any) (Response,
 	response := Response{
 		StatusCode: resp.StatusCode,
 		RequestID:  c.safeIdentifier(resp.Header.Get("X-Request-ID"), requestIDPattern),
+		ETag:       parseETag(resp.Header.Values("ETag")),
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		apiError := c.apiError(request.Method, response, resp)
@@ -211,6 +214,22 @@ func appendSegments(base url.URL, segments []string) url.URL {
 	}
 	base.RawPath = escaped
 	return base
+}
+
+func parseETag(values []string) *int64 {
+	if len(values) != 1 {
+		return nil
+	}
+	tag := values[0]
+	if len(tag) < 3 || tag[0] != '"' || tag[len(tag)-1] != '"' {
+		return nil
+	}
+	value := tag[1 : len(tag)-1]
+	revision, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || revision < 0 || strconv.FormatInt(revision, 10) != value {
+		return nil
+	}
+	return &revision
 }
 
 func (c *Client) safeIdentifier(value string, pattern *regexp.Regexp) string {
