@@ -174,17 +174,21 @@ func (c *Client) Do(ctx context.Context, request Request, result any) (Response,
 	if result == nil {
 		return response, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	return response, decodeJSONResponse(request.Method, resp.Body, result)
+}
+
+func decodeJSONResponse(method string, body io.Reader, result any) error {
+	data, err := io.ReadAll(io.LimitReader(body, maxResponseBytes+1))
 	if err != nil {
-		return response, requestError(request.Method, err)
+		return requestError(method, err)
 	}
 	if len(data) > maxResponseBytes {
-		return response, errors.New("Hub JSON response exceeds 8 MiB")
+		return errors.New("Hub JSON response exceeds 8 MiB")
 	}
 	if err := json.Unmarshal(data, result); err != nil {
-		return response, errors.New("Hub returned an invalid or unexpected JSON response")
+		return errors.New("Hub returned an invalid or unexpected JSON response")
 	}
-	return response, nil
+	return nil
 }
 
 func validSegment(segment string) bool {
