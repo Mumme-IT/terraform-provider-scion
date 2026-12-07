@@ -5,6 +5,7 @@ import (
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/lookups"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/triggeraction"
 	"github.com/hashicorp/terraform-plugin-framework/action"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -28,5 +29,8 @@ func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 }
 
 func (*scionProvider) Actions(context.Context) []func() action.Action {
-	return nil
+	return []func() action.Action{
+		triggeraction.NewPause,
+		triggeraction.NewResume,
+	}
 }
