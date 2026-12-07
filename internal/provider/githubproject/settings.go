@@ -78,7 +78,7 @@ func (r *overrideResource[S, V]) save(ctx context.Context, plan S, expected *V, 
 		diagnostics.AddError("Invalid "+r.label, err.Error())
 		return plan, false
 	}
-	defer lockProjectWrites(project)()
+	defer LockProjectWrites(project)()
 	_, stored, err := r.read(ctx, r.projectClient, project)
 	switch {
 	case err != nil:
@@ -118,7 +118,7 @@ func (r *overrideResource[S, V]) Delete(ctx context.Context, req resource.Delete
 		return
 	}
 	project, expected := r.fromState(prior)
-	defer lockProjectWrites(project)()
+	defer LockProjectWrites(project)()
 	_, stored, err := r.read(ctx, r.projectClient, project)
 	switch {
 	case err != nil:

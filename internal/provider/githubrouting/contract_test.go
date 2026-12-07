@@ -4,6 +4,12 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/githubproject"
+	"github.com/hashicorp/terraform-plugin-framework/action"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 func TestCanonicalRouteImportID(t *testing.T) {
@@ -119,4 +125,53 @@ func TestProjectScopeStopsBeforeUnconfirmedGitHubLookups(t *testing.T) {
 			h.assertMutations(t)
 		})
 	}
+}
+
+func TestSettingsActionWaitsForProjectWriteLock(t *testing.T) {
+	h := newFixtureHub()
+	a := settingsSet{client: fixtureClient(t, h.start(t))}
+	ctx := t.Context()
+	var schema action.SchemaResponse
+	a.Schema(ctx, action.SchemaRequest{}, &schema)
+	config := tfsdk.State{Schema: schema.Schema}
+	if diags := config.Set(ctx, settingsConfig{
+		projectInput: projectInput{
+			ProjectID:    types.StringValue(projectA),
+			Installation: types.Int64Value(101),
+			Repository:   types.StringValue(repository),
+		},
+		Reply: types.BoolValue(true),
+		Text:  types.StringValue("Public reply"),
+	}); diags.HasError() {
+		t.Fatal(diags)
+	}
+	req := action.InvokeRequest{Config: tfsdk.Config{Schema: config.Schema, Raw: config.Raw}}
+	started := make(chan struct{})
+	done := make(chan action.InvokeResponse, 1)
+
+	unlock := githubproject.LockProjectWrites(projectA)
+	go func() {
+		close(started)
+		var resp action.InvokeResponse
+		a.Invoke(ctx, req, &resp)
+		done <- resp
+	}()
+	<-started
+	select {
+	case resp := <-done:
+		unlock()
+		t.Fatalf("action returned with the project lock held: %v", resp.Diagnostics)
+	case <-time.After(100 * time.Millisecond):
+		h.change(func() {
+			if len(h.calls) != 0 {
+				t.Errorf("action contacted the Hub with the project lock held: %v", h.calls)
+			}
+		})
+	}
+	unlock()
+
+	if resp := <-done; resp.Diagnostics.HasError() {
+		t.Fatal(resp.Diagnostics)
+	}
+	h.assertMutations(t, "PUT "+projectPath+projectA+"/trigger-sources/github")
 }

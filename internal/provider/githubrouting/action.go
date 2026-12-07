@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/githubproject"
 	"github.com/hashicorp/terraform-plugin-framework/action"
 	"github.com/hashicorp/terraform-plugin-framework/action/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -62,7 +63,7 @@ func (a *settingsSet) Invoke(ctx context.Context, req action.InvokeRequest, resp
 		return
 	}
 	want := settingsValues{Reply: config.Reply.ValueBool(), Text: config.Text.ValueString()}
-	defer lockWrite("project/" + scope.project)()
+	defer githubproject.LockProjectWrites(scope.project)()
 	before, err := scope.readSettings(ctx, a.client)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot verify project GitHub trigger settings", err.Error()+". No write was sent.")

@@ -31,9 +31,10 @@ var (
 	projectLockSeed   = maphash.MakeSeed()
 )
 
-// Several settings handlers write a whole project snapshot. Serialize their
-// preflight and mutation within this provider process to avoid lost updates.
-func lockProjectWrites(project string) func() {
+// LockProjectWrites serializes project snapshot writes within this provider
+// process. Hold the lock through preflight and readback, then call the returned
+// unlock function.
+func LockProjectWrites(project string) func() {
 	lock := &projectWriteLocks[maphash.String(projectLockSeed, project)%uint64(len(projectWriteLocks))]
 	lock.Lock()
 	return lock.Unlock

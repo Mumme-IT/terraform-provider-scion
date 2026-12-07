@@ -105,7 +105,7 @@ func (r *installationResource) Create(ctx context.Context, req resource.CreateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	defer lockProjectWrites(plan.ProjectID.ValueString())()
+	defer LockProjectWrites(plan.ProjectID.ValueString())()
 	current, rights, err := r.read(ctx, plan.ProjectID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot check project GitHub binding", err.Error())
@@ -149,7 +149,7 @@ func (r *installationResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	defer lockProjectWrites(prior.ProjectID.ValueString())()
+	defer LockProjectWrites(prior.ProjectID.ValueString())()
 	current, rights, err := r.read(ctx, prior.ProjectID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot check project GitHub binding", err.Error())
@@ -263,7 +263,7 @@ func (r *installationResource) Delete(ctx context.Context, req resource.DeleteRe
 		return
 	}
 	project := prior.ProjectID.ValueString()
-	defer lockProjectWrites(project)()
+	defer LockProjectWrites(project)()
 	current, _, err := r.read(ctx, project)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot check project GitHub binding before unbinding", err.Error())

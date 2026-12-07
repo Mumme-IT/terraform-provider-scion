@@ -115,8 +115,9 @@ func (p projectScope) readOptions(ctx context.Context, client *hub.Client, kind 
 		return result, "unknown_error", nil
 	case result.FetchedAt == nil || result.FetchedAt.IsZero():
 		return optionsSnapshot{}, "", errors.New("the Hub did not provide a valid GitHub options fetch time")
-	// The cache and its in-flight fills do not key on the installation.
-	// A fill ending near an update can still have used the old association.
+	// FetchedAt is the original fill's completion time, even on a cache hit.
+	// The time comparison assumes synchronized Hub clocks. It cannot prove the
+	// installation that produced an entry or exclude concurrent writes.
 	case repoOptions && (updatedDuringRead || !result.FetchedAt.After(updated.Add(optionsFillTimeout))):
 		return result, "unverified_cache", nil
 	case *result.Truncated:

@@ -49,19 +49,28 @@ Destroy an. Eingabetext kann in Terraform-Plänen stehen und in GitHub erscheine
 Die Optionen-Datenquelle unterscheidet leere vollständige Listen, gekürzte
 Listen, Fehler und nicht verifizierbare Cache-Daten. Labels und Branches können
 private Namen enthalten. Der Hub versieht seine Cache-Einträge weder mit der
-Installations-ID noch mit einer Projektversion. Der Provider verlangt für diese
-beiden Arten dieselbe Projektbindung und dieselbe Änderungszeit vor und nach
-dem Abruf. Außerdem muss der Abruf um mehr als die maximale
-Cache-Füllzeit (15 Sekunden) nach der Projektänderung liegen. Andernfalls bleiben
-die Werte leer und der Status ist `unverified_cache`. Diese Prüfung ersetzt
-keinen installationsgebundenen Hub-Cache und setzt vergleichbare Hub- und
-Datenbankuhren voraus. `commands_in_use` liest der Hub direkt aus Projekttriggern.
+Installations-ID noch mit einer Projektversion. `fetched_at` stammt von der
+Hub-Uhr am Ende der ursprünglichen Cache-Füllung, auch bei Cache-Treffern.
+Ent setzt `updated` beim Schreiben des Projekts per `time.Now()` im
+schreibenden Prozess. Der Wert markiert keinen Commit und ist keine Revision.
+
+Der Provider prüft Projektbindung und `updated` vor und nach dem Abruf.
+Er gibt Labels und Branches nur aus, wenn die Bindung bestätigt bleibt,
+`updated` gleich bleibt und `fetched_at` mehr als 15 Sekunden danach liegt.
+15 Sekunden sind der Timeout für die Cache-Füllung. Ändert sich `updated`
+oder ist der Abstand zu klein, bleiben die Werte leer. Der Status ist dann
+`unverified_cache`.
+Diese Heuristik setzt synchronisierte Uhren der beteiligten Hub- und
+Schreibprozesse voraus. Sie beweist weder die Herkunft eines Cache-Eintrags
+noch ersetzt sie eine atomare Versionsprüfung. `commands_in_use` liest der Hub
+direkt aus Projekttriggern.
 
 Der Settings-Handler schreibt im Hub einen vollständigen Projekt-Snapshot.
-Eine gemeinsame In-Prozess-Sperre mit G04 würde konkurrierende Mutationen
-beider Pakete im gleichen Provider-Prozess serialisieren. Bis dahin und
-prozessübergreifend müssen Betreiber Schreibvorgänge am selben Projekt
-koordinieren.
+Die G04-Schreibpfade und die G05-Action teilen eine Sperre pro Projekt im
+selben Provider-Prozess. Die G05-Action hält sie von der Vorprüfung bis zum
+Rücklesen.
+Koordinieren Sie Schreibvorgänge anderer Prozesse oder Clients am selben
+Projekt weiterhin separat.
 
 ## Gepinnter Scion-Vertrag
 
@@ -71,6 +80,7 @@ Geprüft an `8333e761f381d4baa0ea8019712aa76ec97ea03d`:
   [PUT und DELETE][writes], [Installations-GET][installation].
 - [Projektbindung und GitHub-Scope][binding], [Projekt-Snapshot für den Options-Cache][project].
 - [Settings-DTO, Rechte und Snapshot-Write][settings], [Snapshot-Felder im Store][store].
+- [Ent-Zeitstempel][project-time], [Hub-Uhr][hub-clock].
 - [Options-DTO und Cache-Schlüssel][cache], [Options-Gates, Cache und Abruf][options].
 
 [router]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/server.go#L9525-L9538
@@ -81,5 +91,7 @@ Geprüft an `8333e761f381d4baa0ea8019712aa76ec97ea03d`:
 [project]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/store/models.go#L1243-L1279
 [settings]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_github_trigger_settings.go#L80-L335
 [store]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/store/entadapter/project_store.go#L376-L442
+[project-time]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/ent/schema/project.go#L72-L77
+[hub-clock]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_github_app.go#L996
 [cache]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_project_github_options.go#L33-L68
 [options]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_project_github_options.go#L185-L420

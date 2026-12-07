@@ -153,7 +153,7 @@ func (a *checkAction) Invoke(ctx context.Context, req action.InvokeRequest, resp
 		return
 	}
 	project := config.ProjectID.ValueString()
-	defer lockProjectWrites(project)()
+	defer LockProjectWrites(project)()
 	result, installation, status, err := a.status(ctx, project, http.MethodPost)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot check project GitHub status", err.Error()+". Read the stored GitHub status before invoking another check.")
