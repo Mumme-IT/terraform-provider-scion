@@ -163,6 +163,9 @@ func (r *extraReposResource) Create(ctx context.Context, req resource.CreateRequ
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if _, ok := r.initializeScope(ctx, resp.Private, &resp.Diagnostics); !ok {
+		return
+	}
 	current, ok := r.read(ctx, plan.ProjectID.ValueString(), &resp.Diagnostics)
 	if !ok {
 		return
@@ -186,6 +189,9 @@ func (r *extraReposResource) Read(ctx context.Context, req resource.ReadRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if _, ok := r.verifyScope(ctx, req.Private, &resp.Diagnostics); !ok {
+		return
+	}
 	project := prior.ProjectID.ValueString()
 	current, ok := r.read(ctx, project, &resp.Diagnostics)
 	if !ok {
@@ -204,6 +210,9 @@ func (r *extraReposResource) Update(ctx context.Context, req resource.UpdateRequ
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if _, ok := r.verifyScope(ctx, req.Private, &resp.Diagnostics); !ok {
 		return
 	}
 	// Use the version Terraform planned against, never a new version fetched at apply.
@@ -258,6 +267,9 @@ func (r *extraReposResource) Delete(ctx context.Context, req resource.DeleteRequ
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if _, ok := r.verifyScope(ctx, req.Private, &resp.Diagnostics); !ok {
+		return
+	}
 	version := prior.Version.ValueString()
 	if !validVersion(version) {
 		resp.Diagnostics.AddError("Missing or invalid extra repositories version", "Refresh the project before planning another change.")
@@ -279,6 +291,9 @@ func (r *extraReposResource) Delete(ctx context.Context, req resource.DeleteRequ
 
 func (r *extraReposResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	if !validateImport(req.ID, &resp.Diagnostics) {
+		return
+	}
+	if _, ok := r.initializeScope(ctx, resp.Private, &resp.Diagnostics); !ok {
 		return
 	}
 	current, ok := r.read(ctx, req.ID, &resp.Diagnostics)

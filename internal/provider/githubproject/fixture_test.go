@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,9 +24,12 @@ import (
 
 const (
 	// The TLS handlers model the Scion API at 8333e761f381d4baa0ea8019712aa76ec97ea03d.
-	fixtureToken = "scion-g04-fixture-token"
-	projectID    = "62ea5966-fe90-4a05-8ccf-9682bb900674"
-	projectPath  = "/api/v1/projects/" + projectID
+	fixtureToken   = "scion-g04-fixture-token"
+	rotatedToken   = "scion-g04-fixture-token-rotated"
+	otherUserToken = "scion-g04-fixture-token-other"
+	fixtureUser    = "f2ea5966-fe90-4a05-8ccf-9682bb900674"
+	projectID      = "62ea5966-fe90-4a05-8ccf-9682bb900674"
+	projectPath    = "/api/v1/projects/" + projectID
 )
 
 func TestMain(m *testing.M) {
@@ -56,7 +60,7 @@ func (testProvider) Configure(_ context.Context, _ provider.ConfigureRequest, re
 		resp.Diagnostics.AddError("Fixture configuration failed", "The fixture certificate is missing or invalid.")
 		return
 	}
-	client, err := hub.NewWithRootCAs(os.Getenv("SCION_G04_FIXTURE_ENDPOINT"), fixtureToken, roots)
+	client, err := hub.NewWithRootCAs(os.Getenv("SCION_G04_FIXTURE_ENDPOINT"), os.Getenv("SCION_G04_FIXTURE_TOKEN"), roots)
 	if err != nil {
 		resp.Diagnostics.AddError("Fixture configuration failed", err.Error())
 		return
@@ -91,16 +95,6 @@ func newTerraformFixture(t *testing.T, handler http.HandlerFunc) terraformFixtur
 	if err != nil {
 		t.Skip("terraform is not installed")
 	}
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+fixtureToken {
-			t.Error("missing fixture credential")
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		handler(w, r)
-	}))
-	t.Cleanup(server.Close)
 	dir := t.TempDir()
 	providerBin, err := os.Executable()
 	if err != nil {
@@ -112,11 +106,42 @@ func newTerraformFixture(t *testing.T, handler http.HandlerFunc) terraformFixtur
 	writeFixture(t, filepath.Join(dir, "terraform.rc"), fmt.Sprintf(`provider_installation {
   dev_overrides { "local/scion" = %q }
 }`, dir))
-	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
-	return terraformFixture{t: t, bin: bin, dir: dir, env: append(os.Environ(),
+	fixture := terraformFixture{t: t, bin: bin, dir: dir, env: append(os.Environ(),
 		"TF_CLI_CONFIG_FILE="+filepath.Join(dir, "terraform.rc"), "TF_IN_AUTOMATION=1",
-		"SCION_G04_TEST_PROVIDER=1", "SCION_G04_FIXTURE_CERT="+string(cert),
-		"SCION_G04_FIXTURE_ENDPOINT="+server.URL)}
+		"SCION_G04_TEST_PROVIDER=1", "SCION_G04_FIXTURE_TOKEN="+fixtureToken)}
+	return fixture.withHub(newFixtureHub(t, handler))
+}
+
+func newFixtureHub(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer " + fixtureToken, "Bearer " + rotatedToken, "Bearer " + otherUserToken:
+		default:
+			t.Error("missing fixture credential")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		handler(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func (f terraformFixture) withHub(server *httptest.Server) terraformFixture {
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	f.env = append(slices.Clone(f.env), "SCION_G04_FIXTURE_CERT="+string(cert), "SCION_G04_FIXTURE_ENDPOINT="+server.URL)
+	return f
+}
+
+func (f terraformFixture) withToken(token string) terraformFixture {
+	f.env = append(slices.Clone(f.env), "SCION_G04_FIXTURE_TOKEN="+token)
+	return f
+}
+
+func fixtureProjectUser(w http.ResponseWriter) {
+	fmt.Fprintf(w, `{"id":%q,"principalKind":"user","credentialKind":"uat","credentialScope":%q}`, fixtureUser, "project:"+projectID)
 }
 
 func (f terraformFixture) config(body string) {

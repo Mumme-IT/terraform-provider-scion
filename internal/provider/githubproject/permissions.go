@@ -35,6 +35,7 @@ func NewPermissionsResource() resource.Resource {
 	return &overrideResource[permissionsState, tokenPermissions]{
 		suffix: "_project_github_permissions", route: permissionsRoute, label: "GitHub token permissions",
 		settingsSchema: s, read: readPermissions, fromState: permissionsFromState, validate: validatePermissions,
+		confirmedState: tokenPermissions.state,
 	}
 }
 
@@ -90,6 +91,17 @@ func permissionsFromState(s permissionsState) (string, tokenPermissions) {
 	}
 }
 
+func (p tokenPermissions) state(project string) permissionsState {
+	return permissionsState{
+		singleton: importedProject(project),
+		Contents:  stringOrNull(p.Contents), PullRequests: stringOrNull(p.PullRequests),
+		Issues: stringOrNull(p.Issues), Metadata: stringOrNull(p.Metadata),
+		Checks: stringOrNull(p.Checks), Actions: stringOrNull(p.Actions),
+		AppGranted: types.MapNull(types.StringType), Effective: types.MapNull(types.StringType),
+		Capped: types.SetNull(types.StringType), CapReasons: types.MapNull(types.StringType),
+	}
+}
+
 func readPermissions(ctx context.Context, c projectClient, project string) (permissionsState, *tokenPermissions, error) {
 	var state permissionsState
 	var current *tokenPermissions
@@ -124,13 +136,8 @@ func readPermissions(ctx context.Context, c projectClient, project string) (perm
 		validatePermissions(*current) != nil || !maps.Equal(p.Requested, current.requested()) {
 		return state, nil, errors.New("the Hub returned inconsistent stored and requested permissions; review the setting and retry")
 	}
-	state = permissionsState{
-		singleton: importedProject(project),
-		Contents:  stringOrNull(current.Contents), PullRequests: stringOrNull(current.PullRequests),
-		Issues: stringOrNull(current.Issues), Metadata: stringOrNull(current.Metadata),
-		Checks: stringOrNull(current.Checks), Actions: stringOrNull(current.Actions),
-		AppGrantKnown: types.BoolPointerValue(p.AppGrantKnown),
-	}
+	state = current.state(project)
+	state.AppGrantKnown = types.BoolPointerValue(p.AppGrantKnown)
 	var grantDiags, effectiveDiags, cappedDiags, capReasonDiags diag.Diagnostics
 	state.AppGranted, grantDiags = types.MapValueFrom(ctx, types.StringType, p.AppGranted)
 	state.Effective, effectiveDiags = types.MapValueFrom(ctx, types.StringType, p.Effective)

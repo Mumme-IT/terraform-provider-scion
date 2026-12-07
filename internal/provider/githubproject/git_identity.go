@@ -26,7 +26,7 @@ func NewGitIdentityResource() resource.Resource {
 	s.Attributes["email"] = schema.StringAttribute{Optional: true, Validators: []validator.String{nonempty{}}, Description: "Required in custom mode."}
 	return &overrideResource[gitIdentityState, gitIdentity]{
 		suffix: "_project_git_identity", route: identityRoute, label: "Git identity", settingsSchema: s,
-		read: readGitIdentity, fromState: gitIdentityFromState, validate: validateGitIdentity,
+		read: readGitIdentity, fromState: gitIdentityFromState, validate: validateGitIdentity, confirmedState: gitIdentity.state,
 	}
 }
 
@@ -57,6 +57,13 @@ func gitIdentityFromState(s gitIdentityState) (string, gitIdentity) {
 	return s.ProjectID.ValueString(), gitIdentity{Mode: s.Mode.ValueString(), Name: s.Name.ValueString(), Email: s.Email.ValueString()}
 }
 
+func (identity gitIdentity) state(project string) gitIdentityState {
+	return gitIdentityState{
+		singleton: importedProject(project), Mode: types.StringValue(identity.Mode),
+		Name: stringOrNull(identity.Name), Email: stringOrNull(identity.Email),
+	}
+}
+
 func readGitIdentity(ctx context.Context, c projectClient, project string) (gitIdentityState, *gitIdentity, error) {
 	var state gitIdentityState
 	var current gitIdentity
@@ -81,9 +88,5 @@ func readGitIdentity(ctx context.Context, c projectClient, project string) (gitI
 	if record.Identity == nil || *record.Identity != current {
 		return state, nil, errors.New("the Hub returned inconsistent project and settings identities; review the setting and retry")
 	}
-	state = gitIdentityState{
-		singleton: importedProject(project), Mode: types.StringValue(current.Mode),
-		Name: stringOrNull(current.Name), Email: stringOrNull(current.Email),
-	}
-	return state, &current, nil
+	return current.state(project), &current, nil
 }

@@ -82,7 +82,7 @@ func (v nonempty) ValidateString(ctx context.Context, req validator.StringReques
 
 func singletonSchema(description string) schema.Schema {
 	return schema.Schema{
-		Description: description,
+		Description: description + " State is bound to the Hub API endpoint and the principal verified by GET /auth/me.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, Description: "Project UUID, also used as the import ID."},
 			"project_id": schema.StringAttribute{

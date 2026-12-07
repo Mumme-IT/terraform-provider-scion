@@ -19,6 +19,7 @@ type overrideResource[State any, Value comparable] struct {
 	settingsSchema       schema.Schema
 	read                 func(context.Context, projectClient, string) (State, *Value, error)
 	fromState            func(State) (string, Value)
+	confirmedState       func(Value, string) State
 	validate             func(Value) error
 }
 
@@ -36,6 +37,9 @@ func (r *overrideResource[S, V]) Create(ctx context.Context, req resource.Create
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if _, ok := r.initializeScope(ctx, resp.Private, &resp.Diagnostics); !ok {
+		return
+	}
 	if state, ok := r.save(ctx, plan, nil, &resp.Diagnostics); ok {
 		resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 	}
@@ -45,6 +49,9 @@ func (r *overrideResource[S, V]) Read(ctx context.Context, req resource.ReadRequ
 	var prior S
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if _, ok := r.verifyScope(ctx, req.Private, &resp.Diagnostics); !ok {
 		return
 	}
 	project, _ := r.fromState(prior)
@@ -64,6 +71,9 @@ func (r *overrideResource[S, V]) Update(ctx context.Context, req resource.Update
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if _, ok := r.verifyScope(ctx, req.Private, &resp.Diagnostics); !ok {
 		return
 	}
 	_, expected := r.fromState(prior)
@@ -97,24 +107,30 @@ func (r *overrideResource[S, V]) save(ctx context.Context, plan S, expected *V, 
 	if err == nil && result != desired {
 		err = errors.New("the write response did not confirm the requested override")
 	}
-	if err == nil {
-		var current S
-		current, stored, err = r.read(ctx, r.projectClient, project)
-		if err == nil && stored != nil && *stored == desired {
-			return current, true
-		}
-		if err == nil {
-			err = errors.New("the subsequent read did not confirm the requested override")
-		}
+	if err != nil {
+		diagnostics.AddError("Cannot verify saved "+r.label, err.Error()+". Review the stored override; if newly created, import it with the project UUID.")
+		return plan, false
 	}
-	diagnostics.AddError("Cannot verify saved "+r.label, err.Error()+". Review the stored override; if newly created, import it with the project UUID.")
-	return plan, false
+	current, stored, err := r.read(ctx, r.projectClient, project)
+	if err != nil {
+		// Record only the fields confirmed by the write.
+		diagnostics.AddError("Cannot verify saved "+r.label, err.Error()+". The write confirmed the override; review it before retrying.")
+		return r.confirmedState(desired, project), true
+	}
+	if stored == nil || *stored != desired {
+		diagnostics.AddError("Cannot verify saved "+r.label, "The subsequent read did not confirm the requested override. Review the stored override; if newly created, import it with the project UUID.")
+		return plan, false
+	}
+	return current, true
 }
 
 func (r *overrideResource[S, V]) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var prior S
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if _, ok := r.verifyScope(ctx, req.Private, &resp.Diagnostics); !ok {
 		return
 	}
 	project, expected := r.fromState(prior)
@@ -136,6 +152,9 @@ func (r *overrideResource[S, V]) Delete(ctx context.Context, req resource.Delete
 
 func (r *overrideResource[S, V]) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	if !validateImport(req.ID, &resp.Diagnostics) {
+		return
+	}
+	if _, ok := r.initializeScope(ctx, resp.Private, &resp.Diagnostics); !ok {
 		return
 	}
 	state, stored, err := r.read(ctx, r.projectClient, req.ID)

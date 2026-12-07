@@ -105,6 +105,10 @@ func (r *installationResource) Create(ctx context.Context, req resource.CreateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	caller, ok := r.initializeScope(ctx, resp.Private, &resp.Diagnostics)
+	if !ok {
+		return
+	}
 	defer LockProjectWrites(plan.ProjectID.ValueString())()
 	current, rights, err := r.read(ctx, plan.ProjectID.ValueString())
 	if err != nil {
@@ -117,7 +121,7 @@ func (r *installationResource) Create(ctx context.Context, req resource.CreateRe
 			plan.ProjectID.ValueString(), current.InstallationID.ValueInt64()))
 		return
 	}
-	if state, ok := r.bind(ctx, plan, rights, &resp.Diagnostics); ok {
+	if state, ok := r.bind(ctx, plan, caller, rights, &resp.Diagnostics); ok {
 		resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 	}
 }
@@ -126,6 +130,9 @@ func (r *installationResource) Read(ctx context.Context, req resource.ReadReques
 	var prior installationState
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if _, ok := r.verifyScope(ctx, req.Private, &resp.Diagnostics); !ok {
 		return
 	}
 	current, _, err := r.read(ctx, prior.ProjectID.ValueString())
@@ -149,6 +156,10 @@ func (r *installationResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	caller, ok := r.verifyScope(ctx, req.Private, &resp.Diagnostics)
+	if !ok {
+		return
+	}
 	defer LockProjectWrites(prior.ProjectID.ValueString())()
 	current, rights, err := r.read(ctx, prior.ProjectID.ValueString())
 	if err != nil {
@@ -156,7 +167,7 @@ func (r *installationResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 	if checkBindingOwner(prior, current, &resp.Diagnostics) {
-		if state, ok := r.bind(ctx, plan, rights, &resp.Diagnostics); ok {
+		if state, ok := r.bind(ctx, plan, caller, rights, &resp.Diagnostics); ok {
 			resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 		}
 	}
@@ -176,22 +187,13 @@ type bindingRights struct {
 	Discover *bool `json:"discover"`
 }
 
-func (r installationResource) checkBindingAccess(ctx context.Context, rights *bindingRights) error {
-	var me struct {
-		ID              string `json:"id"`
-		PrincipalKind   string `json:"principalKind"`
-		CredentialKind  string `json:"credentialKind"`
-		CredentialScope string `json:"credentialScope"`
-	}
-	if err := r.callHub(ctx, hub.Request{Method: http.MethodGet, Segments: []string{"auth", "me"}}, &me, http.StatusOK); err != nil {
-		return err
-	}
-	if me.ID == "" || me.PrincipalKind != "user" {
+func checkBindingAccess(caller hubCaller, rights *bindingRights) error {
+	if caller.Kind != "user" {
 		return errors.New("binding requires a user identity")
 	}
-	switch me.CredentialKind {
+	switch caller.CredentialKind {
 	case "uat":
-		if me.CredentialScope != "hub" {
+		if caller.CredentialScope != "hub" {
 			return errors.New("binding requires a Hub-scoped User Access Token; a project-scoped token cannot carry Hub permissions")
 		}
 	case "interactive", "dev":
@@ -215,13 +217,13 @@ func (r installationResource) checkBindingAccess(ctx context.Context, rights *bi
 	return nil
 }
 
-func (r installationResource) bind(ctx context.Context, plan installationState, rights *bindingRights, diagnostics *diag.Diagnostics) (installationState, bool) {
+func (r installationResource) bind(ctx context.Context, plan installationState, caller hubCaller, rights *bindingRights, diagnostics *diag.Diagnostics) (installationState, bool) {
 	id, project := plan.InstallationID.ValueInt64(), plan.ProjectID.ValueString()
 	if id <= 0 {
 		diagnostics.AddAttributeError(path.Root("installation_id"), "Invalid installation ID", positiveInstallationID{}.Description(ctx))
 		return installationState{}, false
 	}
-	if err := r.checkBindingAccess(ctx, rights); err != nil {
+	if err := checkBindingAccess(caller, rights); err != nil {
 		diagnostics.AddError("Cannot bind GitHub installation", err.Error())
 		return installationState{}, false
 	}
@@ -250,8 +252,10 @@ func (r installationResource) bind(ctx context.Context, plan installationState, 
 	}
 	current, _, err := r.read(ctx, project)
 	if err != nil {
-		diagnostics.AddError("Cannot verify saved GitHub binding", err.Error()+". If the binding was saved, import it using the project UUID.")
-		return installationState{}, false
+		// The PUT confirmed the saved association. Keep its identity, but
+		// do not invent the observations that the read could not verify.
+		diagnostics.AddError("Cannot verify saved GitHub binding", err.Error()+". The write confirmed the binding; review it before retrying.")
+		return installationState{singleton: importedProject(project), InstallationID: plan.InstallationID}, true
 	}
 	return current, checkBindingOwner(plan, current, diagnostics)
 }
@@ -260,6 +264,9 @@ func (r *installationResource) Delete(ctx context.Context, req resource.DeleteRe
 	var prior installationState
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if _, ok := r.verifyScope(ctx, req.Private, &resp.Diagnostics); !ok {
 		return
 	}
 	project := prior.ProjectID.ValueString()
@@ -279,6 +286,9 @@ func (r *installationResource) Delete(ctx context.Context, req resource.DeleteRe
 
 func (r *installationResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	if !validateImport(req.ID, &resp.Diagnostics) {
+		return
+	}
+	if _, ok := r.initializeScope(ctx, resp.Private, &resp.Diagnostics); !ok {
 		return
 	}
 	state, _, err := r.read(ctx, req.ID)

@@ -16,6 +16,7 @@ func TestTerraformGitHubPermissionsAndGitIdentity(t *testing.T) {
 	var pendingWrites atomic.Int32
 	permission, identity, updates, resets := "", "", 0, 0
 	appGrantKnown := true
+	failObservation := false
 	f := newTerraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut || r.Method == http.MethodDelete {
 			// The Hub writes the project snapshot for each of these routes.
@@ -28,6 +29,8 @@ func TestTerraformGitHubPermissionsAndGitIdentity(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/auth/me":
+			fixtureProjectUser(w)
 		case "GET " + projectPath:
 			fmt.Fprintf(w, `{"id":%q`, projectID)
 			if permission != "" {
@@ -48,12 +51,20 @@ func TestTerraformGitHubPermissionsAndGitIdentity(t *testing.T) {
 			}
 			fmt.Fprintf(w, `{"project_id":%q,"permissions":{"mode":%q,"requested":{"contents":%q},"app_grant_known":true,"app_granted":{"contents":"read"},"effective":{"contents":"read"},"capped":["contents"],"cap_reasons":{"contents":"app_grant"}}}`, projectID, mode, requested)
 		case "GET " + projectPath + "/github-permissions":
+			if failObservation && permission != "" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			if permission == "" {
 				fmt.Fprint(w, `{"contents":"read"}`)
 			} else {
 				fmt.Fprintf(w, `{"contents":%q}`, permission)
 			}
 		case "GET " + projectPath + "/git-identity":
+			if failObservation && identity != "" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			mode := identity
 			if mode == "" {
 				mode = "bot"
@@ -153,4 +164,24 @@ resource "scion_project_git_identity" "identity" {
 	mu.Unlock()
 	f.mustRun("apply", "-no-color", "-auto-approve")
 	f.mustRun("plan", "-detailed-exitcode", "-no-color")
+
+	f.mustRun("destroy", "-no-color", "-auto-approve")
+	mu.Lock()
+	failObservation = true
+	mu.Unlock()
+	out, err := f.run("apply", "-no-color", "-auto-approve")
+	if err == nil || !strings.Contains(out, "Cannot verify saved GitHub token permissions") ||
+		!strings.Contains(out, "Cannot verify saved Git identity") {
+		t.Fatalf("want both post-write reads to fail, got %v\n%s", err, out)
+	}
+	state = f.mustRun("show", "-json")
+	for _, field := range []string{`"contents":"read"`, `"mode":"co-authored"`, `"effective":null`} {
+		if !strings.Contains(state, field) {
+			t.Errorf("partial state does not contain %s: %s", field, state)
+		}
+	}
+	mu.Lock()
+	failObservation = false
+	mu.Unlock()
+	f.mustRun("plan", "-refresh-only", "-no-color")
 }

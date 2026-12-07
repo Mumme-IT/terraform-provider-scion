@@ -13,6 +13,7 @@ func TestTerraformInstallation(t *testing.T) {
 	var mu sync.Mutex
 	installation, authorized, puts, deletes := int64(42), false, 0, 0
 	readCode := 200
+	failObservation := false
 	principal, credentialKind, scope := "user", "uat", "project:"+projectID
 	canUpdate, canAppUpdate := true, false
 	f := newTerraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -20,7 +21,7 @@ func TestTerraformInstallation(t *testing.T) {
 		defer mu.Unlock()
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/auth/me":
-			fmt.Fprintf(w, `{"id":"fixture-user","principalKind":%q,"credentialKind":%q,"credentialScope":%q}`, principal, credentialKind, scope)
+			fmt.Fprintf(w, `{"id":%q,"principalKind":%q,"credentialKind":%q,"credentialScope":%q}`, fixtureUser, principal, credentialKind, scope)
 		case "GET " + projectPath + "/github":
 			if readCode != 200 {
 				w.WriteHeader(readCode)
@@ -47,6 +48,9 @@ func TestTerraformInstallation(t *testing.T) {
 			}
 			installation, authorized = body.Installation, true
 			fmt.Fprintf(w, `{"project_id":%q,"installation_id":%d,"status":"associated"}`, projectID, installation)
+			if failObservation {
+				readCode = http.StatusServiceUnavailable
+			}
 		case "DELETE " + projectPath + "/github-installation":
 			deletes++
 			installation, authorized = 0, false
@@ -120,8 +124,21 @@ resource "scion_project_github_installation" "binding" {
 	mu.Unlock()
 	f.mustFail("Project GitHub binding changed", "apply", "-no-color", "destroy.plan")
 	mu.Lock()
-	defer mu.Unlock()
 	if installation != 43 || puts != 2 || deletes != 1 {
 		t.Errorf("want one delete, two accepted explicit binds and the externally changed binding intact, got installation %d PUT=%d DELETE=%d", installation, puts, deletes)
 	}
+	installation, authorized, failObservation = 0, false, true
+	mu.Unlock()
+
+	const address = "scion_project_github_installation.binding"
+	f.mustRun("state", "rm", address)
+	f.mustFail("Cannot verify saved GitHub binding", "apply", "-auto-approve", "-no-color")
+	state := f.mustRun("show", "-json")
+	if !strings.Contains(state, `"installation_id":44`) || !strings.Contains(state, `"authorized":null`) {
+		t.Fatalf("partial state must include the confirmed installation and leave observations unset: %s", state)
+	}
+	mu.Lock()
+	readCode = http.StatusOK
+	mu.Unlock()
+	f.mustRun("plan", "-refresh-only", "-no-color")
 }

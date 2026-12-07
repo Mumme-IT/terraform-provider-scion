@@ -15,6 +15,10 @@ func TestTerraformExtraReposCAS(t *testing.T) {
 	version, repos, policy, enabled := "v1", []string{"example/legacy"}, "project_admin", true
 	var revisions []string
 	f := newTerraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/auth/me" {
+			fixtureProjectUser(w)
+			return
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		view := func() map[string]any {
