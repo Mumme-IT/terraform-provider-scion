@@ -87,26 +87,51 @@ if ! offline go test -parallel=1 -timeout="${SCION_CHECK_GO_TIMEOUT_MINUTES}m" -
 fi
 
 jq -ner --arg version "$version" '
-    def test_id($event):
-        "\($event.Package)/\($event.Test)"
-        | ltrimstr("github.com/Mumme-IT/scion-terraform-provider/internal/provider/");
-    ["triggeraction/TestTerraformInvokesActionsOnlyOnExplicitApply",
-     "serviceaccount/TestTerraformVerifyIsExplicit",
-     "schedule/TestTerraformScheduleContract/invoke"] as $action_fixtures
-    | (if $version == "1.11.4" then "skip" else "pass" end) as $action_result
+    def test_id:
+        "\(.Package)/\(.Test)" | ltrimstr("github.com/Mumme-IT/scion-terraform-provider/");
+    def passed: {result: "pass"};
+    {
+      "internal/provider/triggeraction/TestTerraformInvokesActionsOnlyOnExplicitApply": "Terraform \($version) does not support actions",
+      "internal/provider/serviceaccount/TestTerraformVerifyIsExplicit": "Terraform Actions require 1.14 or later",
+      "internal/provider/schedule/TestTerraformScheduleContract/invoke": "Terraform Actions require 1.14 or later",
+      "internal/provider/agent/TestTerraformAgentActionsAreExplicit": "Terraform Actions require 1.14 or later",
+      "internal/provider/scheduledevent/TestTerraformScheduledEventContract": "Terraform \($version) does not support actions",
+      "internal/provider/gitssh/TestTerraformKnownHostsTrustIsExplicit": "Terraform CLI does not support this contract",
+      "internal/provider/skills/TestTerraformPublishRequiresExplicitInvocation": "Terraform \($version) does not support actions"
+    }
+    | map_values(if $version == "1.11.4" then {result: "skip", reason: .} else passed end) as $actions
+    | "internal/compatibility/TestCELGoldensAgainstPinnedScion" as $cel_goldens
+    # The default offline environment excludes both optional U01 source paths.
+    | ($actions + {
+        "internal/provider/credentials/TestTerraformCredentialsOnTLS": passed,
+        "internal/provider/schedule/TestTerraformScheduleContract": passed,
+        "internal/compatibility/TestProfileRequiresExactVerifiedCommit": passed,
+        "internal/compatibility/TestPinnedProfiles": passed,
+        ($cel_goldens): {
+          result: "skip",
+          reason: "set SCION_U01_BASELINE_SOURCE and SCION_U01_COMPARISON_SOURCE to replay the CEL goldens"
+        }
+      }) as $expected
     | reduce inputs as $event ({};
-      if $event.Test and ($event.Action == "pass" or $event.Action == "skip") then
-        test_id($event) as $test
-        | if $event.Action == "skip"
-             and ($action_result != "skip" or ($action_fixtures | index($test)) == null)
-          then error("Unexpected skip: \($test)")
-          else .[$test] = $event.Action end
-      else . end)
+        if $event.Test == null then .
+        else
+          ($event | test_id) as $test
+          | $expected[$test] as $case
+          | if $event.Action == "skip" and $case.result != "skip" then
+              error("Unexpected skip: \($test)")
+            elif $event.Action == "output" and $case.reason != null
+                 and ($event.Output | endswith(": \($case.reason)\n")) then
+              .[$test].reason_seen = true
+            elif $event.Action == "pass" or $event.Action == "skip" then
+              .[$test].result = $event.Action
+            else . end
+        end)
     | . as $results
-    | (("credentials/TestTerraformCredentialsOnTLS", "schedule/TestTerraformScheduleContract") as $test
-        | if $results[$test] != "pass" then error("Required test did not pass: \($test)") else empty end),
-      ($action_fixtures[] as $test
-        | if $results[$test] != $action_result then error("Expected \($action_result): \($test)")
-          elif $action_result == "skip" then "Skipped on \($version): \($test)" else empty end),
+    | ($expected | to_entries[] | .key as $test | .value as $case
+        | if $results[$test].result != $case.result then error("Expected \($case.result): \($test)")
+          elif $case.result == "pass" then empty
+          elif $results[$test].reason_seen != true then error("Unexpected skip reason: \($test)")
+          elif $test == $cel_goldens then "Not run (requires both pinned Scion source trees): \($test)"
+          else "Skipped on \($version): \($test)" end),
       "Go tests passed"
 ' "$work/test.jsonl"
