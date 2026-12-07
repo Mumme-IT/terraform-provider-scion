@@ -12,6 +12,7 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/experiments"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/githubapp"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/githubproject"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/githubrouting"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/gitssh"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/health"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/identity"
@@ -68,6 +69,9 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		githubapp.NewInstallationReportDataSource,
 		githubapp.NewInstallationsDataSource,
 		githubproject.NewStatusDataSource,
+		githubrouting.NewProjectOptionsDataSource,
+		githubrouting.NewProjectTriggerSourceSettingsDataSource,
+		githubrouting.NewRepoRoutingsDataSource,
 		gitssh.NewKnownHostsDataSource,
 		health.NewAdminHealthDataSource,
 		health.NewHubReadinessDataSource,
@@ -154,6 +158,7 @@ func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 		githubproject.NewGitIdentityResource,
 		githubproject.NewInstallationResource,
 		githubproject.NewPermissionsResource,
+		githubrouting.NewRepoRoutingResource,
 		gitssh.NewKeyResource,
 		identity.NewGroupMemberResource,
 		identity.NewGroupResource,
@@ -188,6 +193,7 @@ func (*scionProvider) Actions(context.Context) []func() action.Action {
 		githubapp.NewDiscoverInstallationsAction,
 		githubapp.NewSyncPermissionsAction,
 		githubproject.NewCheckAction,
+		githubrouting.NewProjectTriggerSettingsSetAction,
 		gitssh.NewKnownHostsScanAction,
 		gitssh.NewKnownHostsSetAction,
 		identity.NewAccessTokenRevokeAction,
