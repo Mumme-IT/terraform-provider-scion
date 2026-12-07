@@ -14,6 +14,7 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -28,6 +29,7 @@ const (
 	configPath = "/api/v1/admin/server-config"
 	allowPath  = "/api/v1/admin/allow-list"
 	hookPath   = "/api/v1/admin/lifecycle-hooks"
+	localToken = "local-fixture-token"
 )
 
 type step struct {
@@ -45,6 +47,12 @@ func operatorStep() step {
 
 func contractClient(t *testing.T, steps ...step) *hub.Client {
 	t.Helper()
+	server := contractServer(t, steps, func(int) string { return localToken })
+	return clientForServer(t, server, localToken)
+}
+
+func contractServer(t *testing.T, steps []step, tokenForRequest func(int) string) *httptest.Server {
+	t.Helper()
 	var lock sync.Mutex
 	position := 0
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,12 +64,13 @@ func contractClient(t *testing.T, steps ...step) *hub.Client {
 			return
 		}
 		want := steps[position]
+		wantToken := tokenForRequest(position)
 		position++
 		target := r.URL.Path
 		if r.URL.RawQuery != "" {
 			target += "?" + r.URL.RawQuery
 		}
-		if r.Method != want.method || target != want.target || r.Header.Get("Authorization") != "Bearer local-fixture-token" {
+		if r.Method != want.method || target != want.target || r.Header.Get("Authorization") != "Bearer "+wantToken {
 			t.Errorf("step %d: unexpected request %s %s", position, r.Method, r.URL)
 			w.WriteHeader(500)
 			return
@@ -85,9 +94,14 @@ func contractClient(t *testing.T, steps ...step) *hub.Client {
 			t.Errorf("used %d of %d expected requests", position, len(steps))
 		}
 	})
+	return server
+}
+
+func clientForServer(t *testing.T, server *httptest.Server, token string) *hub.Client {
+	t.Helper()
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
-	client, err := hub.NewWithRootCAs(server.URL, "local-fixture-token", roots)
+	client, err := hub.NewWithRootCAs(server.URL, token, roots)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,6 +423,83 @@ func TestResourceRejectsDifferentHubUserBeforeMutation(t *testing.T) {
 	resp := resource.DeleteResponse{State: prior}
 	r.Delete(t.Context(), resource.DeleteRequest{State: prior}, &resp)
 	cleanFailure(t, resp.Diagnostics, "differs from the user recorded in state")
+}
+
+func TestResourcesBindStateToHubAPIBase(t *testing.T) {
+	const renewedToken = "renewed-fixture-token"
+	quota := get(configPath, quotaView("db", "managed", 7, "false"))
+	allow := get(allowPath, inviteList(itemID))
+	hook := get(hookPath+"/"+itemID, hookDoc(1, false, ""))
+	for _, test := range []struct {
+		suffix, id  string
+		constructor func() resource.Resource
+		importReads []step
+		refreshRead step
+	}{
+		{"server_config_section", quotaID, NewServerConfigSectionResource, []step{get(configPath+"/schema", quotaSchema), quota}, quota},
+		{"allow_list_entry", itemID, NewAllowListEntryResource, []step{allow}, allow},
+		{"lifecycle_hook", itemID, NewLifecycleHookResource, []step{hook}, hook},
+	} {
+		t.Run(test.suffix, func(t *testing.T) {
+			importSteps := append([]step{operatorStep()}, test.importReads...)
+			initial := len(importSteps)
+			server := contractServer(t, append(importSteps, operatorStep(), test.refreshRead), func(position int) string {
+				if position < initial {
+					return localToken
+				}
+				return renewedToken
+			})
+			client := clientForServer(t, server, localToken)
+			r := test.constructor()
+			prior := importItem(t, r, configureResource(t, r, client, test.suffix), test.id)
+			var fingerprint types.String
+			noErrors(t, prior.GetAttribute(t.Context(), path.Root("endpoint_fingerprint"), &fingerprint))
+			if fingerprint.ValueString() != client.EndpointFingerprint() {
+				t.Fatal("state did not store the API base fingerprint")
+			}
+			for _, secret := range []string{server.URL, localToken, renewedToken} {
+				if strings.Contains(prior.Raw.String(), secret) {
+					t.Fatal("state stored the raw endpoint or token")
+				}
+			}
+
+			renewed := test.constructor()
+			configureResource(t, renewed, clientForServer(t, server, renewedToken), test.suffix)
+			refresh := resource.ReadResponse{State: prior}
+			renewed.Read(t.Context(), resource.ReadRequest{State: prior}, &refresh)
+			noErrors(t, refresh.Diagnostics)
+			if !refresh.State.Raw.Equal(prior.Raw) {
+				t.Fatal("renewing the token changed resource state")
+			}
+
+			legacy := prior
+			noErrors(t, legacy.SetAttribute(t.Context(), path.Root("endpoint_fingerprint"), types.StringNull()))
+			missing := resource.ReadResponse{State: legacy}
+			renewed.Read(t.Context(), resource.ReadRequest{State: legacy}, &missing)
+			cleanFailure(t, missing.Diagnostics, "state lacks an endpoint fingerprint")
+
+			// The second Hub presents the same operator and item. Only its
+			// API base differs, and the fixture expects no calls after import.
+			otherClient := contractClient(t, importSteps...)
+			other := test.constructor()
+			blank := configureResource(t, other, otherClient, test.suffix)
+			importItem(t, other, blank, test.id)
+			const mismatch = "the configured Hub API base differs from the one recorded in state"
+			read := resource.ReadResponse{State: prior}
+			other.Read(t.Context(), resource.ReadRequest{State: prior}, &read)
+			cleanFailure(t, read.Diagnostics, mismatch)
+			plan := tfsdk.Plan{Schema: prior.Schema, Raw: prior.Raw}
+			update := resource.UpdateResponse{State: prior}
+			other.Update(t.Context(), resource.UpdateRequest{State: prior, Plan: plan}, &update)
+			cleanFailure(t, update.Diagnostics, mismatch)
+			delete := resource.DeleteResponse{State: prior}
+			other.Delete(t.Context(), resource.DeleteRequest{State: prior}, &delete)
+			cleanFailure(t, delete.Diagnostics, mismatch)
+			if !read.State.Raw.Equal(prior.Raw) || !update.State.Raw.Equal(prior.Raw) || !delete.State.Raw.Equal(prior.Raw) {
+				t.Fatal("API base mismatch changed resource state")
+			}
+		})
+	}
 }
 
 func hookDoc(version int, enabled bool, extraAction string) string {

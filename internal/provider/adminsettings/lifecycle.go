@@ -34,7 +34,6 @@ var _ resource.ResourceWithImportState = (*hookResource)(nil)
 
 type hookModel struct {
 	ID             types.String `tfsdk:"id"`
-	Operator       types.String `tfsdk:"operator_id"`
 	Name           types.String `tfsdk:"name"`
 	Trigger        types.String `tfsdk:"trigger"`
 	Enabled        types.Bool   `tfsdk:"enabled"`
@@ -43,6 +42,7 @@ type hookModel struct {
 	OnError        types.String `tfsdk:"on_error"`
 	TimeoutSeconds types.Int64  `tfsdk:"timeout_seconds"`
 	Version        types.Int64  `tfsdk:"state_version"`
+	resourceBinding
 }
 
 func (*hookResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -54,6 +54,7 @@ func (*hookResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 		Description: "Manages a Hub-scoped lifecycle webhook by UUID. Only credential-free HTTPS origins and plain webhook actions are supported. Names must be unique within the Hub scope for safe creation. Use one writer; deletion does not accept a version precondition.",
 		Attributes: map[string]schema.Attribute{
 			"id": itemIDAttribute(), "operator_id": operatorAttribute(),
+			"endpoint_fingerprint": endpointAttribute(),
 			"name": schema.StringAttribute{Required: true, Validators: []validator.String{stringRule{
 				description: "Use 1 to 80 letters, digits, spaces, dots, underscores or hyphens, starting with a letter or digit.", accept: validHookName,
 			}}},
@@ -146,7 +147,7 @@ func (m hookModel) spec() hookSpec {
 	return spec
 }
 
-func decodeHook(raw json.RawMessage, operator types.String) (hookModel, error) {
+func decodeHook(raw json.RawMessage, binding resourceBinding) (hookModel, error) {
 	var wire struct {
 		hookSpec
 		ID                string          `json:"id"`
@@ -171,7 +172,7 @@ func decodeHook(raw json.RawMessage, operator types.String) (hookModel, error) {
 		return hookModel{}, errors.New("the Hub hook has unsupported scope, action fields, identity or version")
 	}
 	model := hookModel{
-		ID: types.StringValue(wire.ID), Operator: operator, Name: types.StringValue(wire.Name),
+		ID: types.StringValue(wire.ID), resourceBinding: binding, Name: types.StringValue(wire.Name),
 		Trigger: types.StringValue(wire.Trigger), Enabled: types.BoolPointerValue(wire.Enabled),
 		WebhookURL: types.StringValue(action.URL), OnError: types.StringValue(action.OnError),
 		TimeoutSeconds: types.Int64Value(action.TimeoutSeconds), Version: types.Int64Value(wire.StateVersion),
@@ -225,7 +226,7 @@ func (r *hookResource) hookList(ctx context.Context) ([]hookSummary, error) {
 
 func hookItemRoute(id string) []string { return []string{"admin", "lifecycle-hooks", id} }
 
-func (r *hookResource) hook(ctx context.Context, id string, operator types.String) (hookModel, bool, error) {
+func (r *hookResource) hook(ctx context.Context, id string, binding resourceBinding) (hookModel, bool, error) {
 	var raw json.RawMessage
 	err := r.get(ctx, hookItemRoute(id), &raw)
 	var apiErr *hub.APIError
@@ -240,7 +241,7 @@ func (r *hookResource) hook(ctx context.Context, id string, operator types.Strin
 	if err != nil {
 		return hookModel{}, false, err
 	}
-	model, err := decodeHook(raw, operator)
+	model, err := decodeHook(raw, binding)
 	if err != nil {
 		return hookModel{}, false, err
 	}
@@ -266,7 +267,7 @@ func (r *hookResource) saveHook(ctx context.Context, method string, plan hookMod
 	if err := r.call(ctx, method, segments, nil, body, &raw, status); err != nil {
 		return hookModel{}, err
 	}
-	saved, err := decodeHook(raw, plan.Operator)
+	saved, err := decodeHook(raw, plan.resourceBinding)
 	if err != nil {
 		return hookModel{}, err
 	}
@@ -276,7 +277,7 @@ func (r *hookResource) saveHook(ctx context.Context, method string, plan hookMod
 	if saved != plan {
 		return hookModel{}, errors.New("the Hub did not confirm the requested hook definition and version")
 	}
-	current, found, err := r.hook(ctx, plan.ID.ValueString(), plan.Operator)
+	current, found, err := r.hook(ctx, plan.ID.ValueString(), plan.resourceBinding)
 	if err != nil {
 		return hookModel{}, err
 	}
@@ -296,7 +297,7 @@ func (r *hookResource) Create(ctx context.Context, req resource.CreateRequest, r
 		resp.Diagnostics.AddError("Invalid lifecycle hook", "Supply a name, supported trigger, enabled flag and plain HTTPS webhook action.")
 		return
 	}
-	operator, err := r.operator(ctx, types.StringNull())
+	binding, err := r.bind(ctx, nil)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot verify Hub user for lifecycle hook create", err.Error())
 		return
@@ -309,7 +310,7 @@ func (r *hookResource) Create(ctx context.Context, req resource.CreateRequest, r
 		hookSpec
 		ScopeType string `json:"scopeType"`
 	}{hookSpec: plan.spec(), ScopeType: "hub"}
-	plan.Operator = operator
+	plan.resourceBinding = binding
 	plan.Version = types.Int64Value(1)
 	current, err := r.saveHook(ctx, http.MethodPost, plan, hooksRoute, body, http.StatusCreated)
 	if err != nil {
@@ -320,10 +321,10 @@ func (r *hookResource) Create(ctx context.Context, req resource.CreateRequest, r
 }
 
 func (r *hookResource) observedHook(ctx context.Context, prior hookModel) (hookModel, bool, error) {
-	if _, err := r.operator(ctx, prior.Operator); err != nil {
+	if _, err := r.bind(ctx, &prior.resourceBinding); err != nil {
 		return hookModel{}, false, err
 	}
-	return r.hook(ctx, prior.ID.ValueString(), prior.Operator)
+	return r.hook(ctx, prior.ID.ValueString(), prior.resourceBinding)
 }
 
 func (r *hookResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -368,7 +369,7 @@ func (r *hookResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		resp.Diagnostics.AddError("Lifecycle hook changed since the prior state", "Refresh and plan again before updating.")
 		return
 	}
-	plan.ID, plan.Operator, plan.Version = prior.ID, prior.Operator, prior.Version
+	plan.ID, plan.resourceBinding, plan.Version = prior.ID, prior.resourceBinding, prior.Version
 	if plan == prior {
 		resp.Diagnostics.Append(resp.State.Set(ctx, prior)...)
 		return
@@ -421,12 +422,12 @@ func (r *hookResource) ImportState(ctx context.Context, req resource.ImportState
 		resp.Diagnostics.AddError("Invalid lifecycle hook import ID", "Use the UUID of an existing Hub-scoped lifecycle webhook.")
 		return
 	}
-	operator, err := r.operator(ctx, types.StringNull())
+	binding, err := r.bind(ctx, nil)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot verify Hub user for lifecycle hook import", err.Error())
 		return
 	}
-	current, found, err := r.hook(ctx, req.ID, operator)
+	current, found, err := r.hook(ctx, req.ID, binding)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot import lifecycle hook", err.Error())
 	} else if !found {

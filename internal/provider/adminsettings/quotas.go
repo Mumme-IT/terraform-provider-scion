@@ -31,10 +31,10 @@ var _ resource.ResourceWithImportState = (*quotaResource)(nil)
 type quotaModel struct {
 	ID       types.String `tfsdk:"id"`
 	Name     types.String `tfsdk:"name"`
-	Operator types.String `tfsdk:"operator_id"`
 	Enforce  types.Bool   `tfsdk:"enforce_broker_quotas"`
 	Revision types.Int64  `tfsdk:"revision"`
 	Updated  types.String `tfsdk:"updated_at"`
+	resourceBinding
 }
 
 func (*quotaResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -50,6 +50,7 @@ func (*quotaResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 				description: "The only writable section is quotas.", accept: func(value string) bool { return value == quotaName },
 			}}},
 			"operator_id":           operatorAttribute(),
+			"endpoint_fingerprint":  endpointAttribute(),
 			"enforce_broker_quotas": schema.BoolAttribute{Required: true, Description: "Explicit value to store in the quotas row."},
 			"revision":              schema.Int64Attribute{Computed: true},
 			"updated_at":            schema.StringAttribute{Computed: true, Description: "Last row modification timestamp used to guard against revision reuse."},
@@ -88,9 +89,9 @@ type quotaSnapshot struct {
 	value *bool
 }
 
-func (q quotaSnapshot) model(operator types.String) quotaModel {
+func (q quotaSnapshot) model(binding resourceBinding) quotaModel {
 	return quotaModel{
-		ID: types.StringValue(quotaID), Name: types.StringValue(quotaName), Operator: operator,
+		ID: types.StringValue(quotaID), Name: types.StringValue(quotaName), resourceBinding: binding,
 		Enforce: types.BoolPointerValue(q.value), Revision: types.Int64Value(q.meta.Revision),
 		Updated: types.StringValue(q.meta.UpdatedAt.UTC().Format(time.RFC3339Nano)),
 	}
@@ -180,7 +181,7 @@ func (r *quotaResource) Create(ctx context.Context, req resource.CreateRequest, 
 	if resp.Diagnostics.HasError() || !checkQuotaConfig(plan, &resp.Diagnostics) {
 		return
 	}
-	operator, err := r.operator(ctx, types.StringNull())
+	binding, err := r.bind(ctx, nil)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot verify Hub user for quota create", err.Error())
 		return
@@ -203,7 +204,7 @@ func (r *quotaResource) Create(ctx context.Context, req resource.CreateRequest, 
 		writeError(&resp.Diagnostics, "Cannot create quota section", err)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, current.model(operator))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, current.model(binding))...)
 }
 
 func (r *quotaResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -212,7 +213,7 @@ func (r *quotaResource) Read(ctx context.Context, req resource.ReadRequest, resp
 	if resp.Diagnostics.HasError() || !checkQuotaState(prior, &resp.Diagnostics) {
 		return
 	}
-	if _, err := r.operator(ctx, prior.Operator); err != nil {
+	if _, err := r.bind(ctx, &prior.resourceBinding); err != nil {
 		resp.Diagnostics.AddError("Cannot verify Hub user for quota refresh", err.Error())
 		return
 	}
@@ -225,7 +226,7 @@ func (r *quotaResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		resp.State.RemoveResource(ctx)
 		return
 	}
-	model := current.model(prior.Operator)
+	model := current.model(prior.resourceBinding)
 	if current.meta.Revision < prior.Revision.ValueInt64() ||
 		(model.Revision.Equal(prior.Revision) && model != prior) {
 		resp.Diagnostics.AddError("Stale or inconsistent quota revision", "Verify the Hub and refresh against a current replica.")
@@ -235,7 +236,7 @@ func (r *quotaResource) Read(ctx context.Context, req resource.ReadRequest, resp
 }
 
 func (r *quotaResource) checkPrior(ctx context.Context, prior quotaModel) (quotaSnapshot, error) {
-	if _, err := r.operator(ctx, prior.Operator); err != nil {
+	if _, err := r.bind(ctx, &prior.resourceBinding); err != nil {
 		return quotaSnapshot{}, err
 	}
 	if err := r.verifyQuotaShape(ctx); err != nil {
@@ -245,7 +246,7 @@ func (r *quotaResource) checkPrior(ctx context.Context, prior quotaModel) (quota
 	if err != nil {
 		return quotaSnapshot{}, err
 	}
-	if current.meta.managed() && current.model(prior.Operator) != prior {
+	if current.meta.managed() && current.model(prior.resourceBinding) != prior {
 		return quotaSnapshot{}, errors.New("the quota row changed since the prior state; refresh and plan again")
 	}
 	return current, nil
@@ -276,7 +277,7 @@ func (r *quotaResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		writeError(&resp.Diagnostics, "Cannot update quota section", err)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, current.model(prior.Operator))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, current.model(prior.resourceBinding))...)
 }
 
 func (r *quotaResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -319,7 +320,7 @@ func (r *quotaResource) ImportState(ctx context.Context, req resource.ImportStat
 		resp.Diagnostics.AddError("Invalid server settings import ID", "Use hub/quotas. Other sections are read-only here.")
 		return
 	}
-	operator, err := r.operator(ctx, types.StringNull())
+	binding, err := r.bind(ctx, nil)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot verify Hub user for quota import", err.Error())
 		return
@@ -337,5 +338,5 @@ func (r *quotaResource) ImportState(ctx context.Context, req resource.ImportStat
 		resp.Diagnostics.AddError("No managed quota section to import", "The Hub reports only a fallback value.")
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, current.model(operator))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, current.model(binding))...)
 }

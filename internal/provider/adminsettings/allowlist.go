@@ -27,9 +27,9 @@ type allowListResource struct{ resourceConnection }
 var _ resource.ResourceWithImportState = (*allowListResource)(nil)
 
 type allowListModel struct {
-	ID       types.String `tfsdk:"id"`
-	Email    types.String `tfsdk:"email"`
-	Operator types.String `tfsdk:"operator_id"`
+	ID    types.String `tfsdk:"id"`
+	Email types.String `tfsdk:"email"`
+	resourceBinding
 }
 
 func (*allowListResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -41,6 +41,7 @@ func (*allowListResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 		Description: "Manages one invited-user entry through the pinned Hub's deprecated allow-list API. This does not send an invitation. Import by the invited user UUID. Do not manage the same invited user as a separate user resource. Destroy deletes the invited user and its associated access; serialize it with admin changes and the user's first sign-in because the API deletes by email without an identity precondition.",
 		Attributes: map[string]schema.Attribute{
 			"id": itemIDAttribute(), "operator_id": operatorAttribute(),
+			"endpoint_fingerprint": endpointAttribute(),
 			"email": schema.StringAttribute{Required: true, Validators: []validator.String{stringRule{
 				description: "Use a lowercase email address with no display name or unsafe URL characters.", accept: validAllowListEmail,
 			}}, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
@@ -61,8 +62,8 @@ type allowListEntry struct {
 	Email string `json:"email"`
 }
 
-func (e allowListEntry) model(operator types.String) allowListModel {
-	return allowListModel{ID: types.StringValue(e.ID), Email: types.StringValue(e.Email), Operator: operator}
+func (e allowListEntry) model(binding resourceBinding) allowListModel {
+	return allowListModel{ID: types.StringValue(e.ID), Email: types.StringValue(e.Email), resourceBinding: binding}
 }
 
 type allowListIndex struct {
@@ -134,7 +135,7 @@ func checkAllowListState(model allowListModel, diags *diag.Diagnostics) bool {
 }
 
 func (r *allowListResource) observed(ctx context.Context, prior allowListModel) (bool, error) {
-	if _, err := r.operator(ctx, prior.Operator); err != nil {
+	if _, err := r.bind(ctx, &prior.resourceBinding); err != nil {
 		return false, err
 	}
 	index, err := r.entries(ctx)
@@ -155,7 +156,7 @@ func (r *allowListResource) Create(ctx context.Context, req resource.CreateReque
 		resp.Diagnostics.AddError("Invalid allow-list email", "Use a lowercase email address with no display name or unsafe URL characters.")
 		return
 	}
-	operator, err := r.operator(ctx, types.StringNull())
+	binding, err := r.bind(ctx, nil)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot verify Hub user for allow-list create", err.Error())
 		return
@@ -181,7 +182,7 @@ func (r *allowListResource) Create(ctx context.Context, req resource.CreateReque
 		writeError(&resp.Diagnostics, "Cannot confirm allow-list create", errors.New("the Hub did not return matching invited-user identity"))
 		return
 	}
-	model := result.model(operator)
+	model := result.model(binding)
 	found, err := r.observed(ctx, model)
 	if err != nil {
 		writeError(&resp.Diagnostics, "Cannot verify allow-list create", err)
@@ -268,7 +269,7 @@ func (r *allowListResource) ImportState(ctx context.Context, req resource.Import
 		resp.Diagnostics.AddError("Invalid allow-list import ID", "Use the invited-user UUID, not an email address or invite code.")
 		return
 	}
-	operator, err := r.operator(ctx, types.StringNull())
+	binding, err := r.bind(ctx, nil)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot verify Hub user for allow-list import", err.Error())
 		return
@@ -283,5 +284,5 @@ func (r *allowListResource) ImportState(ctx context.Context, req resource.Import
 		resp.Diagnostics.AddError("Cannot import allow-list entry", "The Hub did not list this UUID with a supported canonical email address.")
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, entry.model(operator))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, entry.model(binding))...)
 }

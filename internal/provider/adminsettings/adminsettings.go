@@ -80,23 +80,41 @@ func (c *connection) get(ctx context.Context, segments []string, result any) err
 	return c.call(ctx, http.MethodGet, segments, nil, nil, result, http.StatusOK)
 }
 
-// An authenticated, Hub-scoped self-read binds state to the user on the
-// configured Hub. Keep only the UUID, never the token or user profile.
-func (c *connection) operator(ctx context.Context, prior types.String) (types.String, error) {
+type resourceBinding struct {
+	Operator types.String `tfsdk:"operator_id"`
+	Endpoint types.String `tfsdk:"endpoint_fingerprint"`
+}
+
+// Check the configured API base before sending requests. This does not detect
+// a different Hub reached through the same base URL.
+func (c *connection) bind(ctx context.Context, prior *resourceBinding) (resourceBinding, error) {
+	if c.client == nil {
+		return resourceBinding{}, errors.New("configure the Scion provider with a Hub client before verifying resource identity")
+	}
+	current := resourceBinding{Endpoint: types.StringValue(c.client.EndpointFingerprint())}
+	if prior != nil {
+		if prior.Endpoint.ValueString() == "" {
+			return resourceBinding{}, errors.New("state lacks an endpoint fingerprint; verify the original Hub and re-import the resource")
+		}
+		if !prior.Endpoint.Equal(current.Endpoint) {
+			return resourceBinding{}, errors.New("the configured Hub API base differs from the one recorded in state")
+		}
+	}
+	// Keep only the authenticated user UUID, never the token or user profile.
 	var body struct {
 		ID              string `json:"id"`
 		Role            string `json:"role"`
 		CredentialScope string `json:"credentialScope"`
 	}
 	if err := c.get(ctx, []string{"auth", "me"}, &body); err != nil {
-		return types.StringNull(), fmt.Errorf("verify the Hub user with user.self.profile: %w", err)
+		return resourceBinding{}, fmt.Errorf("verify the Hub user with user.self.profile: %w", err)
 	}
 	if !canonicalUUID.MatchString(body.ID) || body.Role == "" || body.Role == "agent" || body.CredentialScope != "hub" {
-		return types.StringNull(), errors.New("the Hub did not identify a Hub-scoped user with a valid UUID")
+		return resourceBinding{}, errors.New("the Hub did not identify a Hub-scoped user with a valid UUID")
 	}
-	current := types.StringValue(body.ID)
-	if !prior.IsNull() && !prior.Equal(current) {
-		return types.StringNull(), errors.New("the configured Hub user differs from the user recorded in state")
+	current.Operator = types.StringValue(body.ID)
+	if prior != nil && !prior.Operator.Equal(current.Operator) {
+		return resourceBinding{}, errors.New("the configured Hub user differs from the user recorded in state")
 	}
 	return current, nil
 }
@@ -108,6 +126,13 @@ func writeError(diags *diag.Diagnostics, summary string, err error) {
 func operatorAttribute() schema.StringAttribute {
 	return schema.StringAttribute{
 		Computed: true, Description: "Hub user UUID that owns this Terraform state. Requires a Hub-scoped self-profile read.",
+		PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+	}
+}
+
+func endpointAttribute() schema.StringAttribute {
+	return schema.StringAttribute{
+		Computed: true, Description: "Non-secret fingerprint for the Hub API base URL. Does not detect a different Hub reached through the same URL.",
 		PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 	}
 }
