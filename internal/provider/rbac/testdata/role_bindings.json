@@ -1,0 +1,86 @@
+{
+  "baseline": "8333e761f381d4baa0ea8019712aa76ec97ea03d",
+  "projectBefore": [
+    {
+      "items": [
+        {
+          "id": "10000000-0000-4000-8000-000000000001",
+          "roleDefinitionId": "20000000-0000-4000-8000-000000000001",
+          "principalType": "user",
+          "principalId": "30000000-0000-4000-8000-000000000001",
+          "scopeType": "project",
+          "scopeId": "40000000-0000-4000-8000-000000000001",
+          "notBefore": null,
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "createdBy": "30000000-0000-4000-8000-000000000002",
+          "createdAt": "2026-12-01T00:00:00Z"
+        }
+      ],
+      "totalCount": 2
+    },
+    {
+      "items": [
+        {
+          "id": "10000000-0000-4000-8000-000000000002",
+          "roleDefinitionId": "20000000-0000-4000-8000-000000000001",
+          "principalType": "user",
+          "principalId": "30000000-0000-4000-8000-000000000001",
+          "scopeType": "project",
+          "scopeId": "40000000-0000-4000-8000-000000000002",
+          "notBefore": null,
+          "expiresAt": null,
+          "createdBy": "30000000-0000-4000-8000-000000000002",
+          "createdAt": "2026-12-01T00:00:00Z"
+        }
+      ],
+      "totalCount": 2
+    }
+  ],
+  "projectReplaceRequest": {
+    "existingBindingId": "10000000-0000-4000-8000-000000000001",
+    "newRoleDefinitionId": "20000000-0000-4000-8000-000000000002",
+    "principalType": "user",
+    "principalId": "30000000-0000-4000-8000-000000000001",
+    "scopeType": "project",
+    "scopeId": "40000000-0000-4000-8000-000000000001"
+  },
+  "projectReplaceResponse": {
+    "id": "10000000-0000-4000-8000-000000000003",
+    "roleDefinitionId": "20000000-0000-4000-8000-000000000002",
+    "principalType": "user",
+    "principalId": "30000000-0000-4000-8000-000000000001",
+    "scopeType": "project",
+    "scopeId": "40000000-0000-4000-8000-000000000001",
+    "notBefore": null,
+    "expiresAt": "2099-01-01T00:00:00Z",
+    "createdBy": "30000000-0000-4000-8000-000000000002",
+    "createdAt": "2026-12-02T00:00:00Z"
+  },
+  "incompletePage": {"items": [], "totalCount": 2},
+  "replaceDenied": {
+    "status": 403,
+    "body": {"error": {"code": "forbidden", "message": "cannot replace binding: fixture delegation denied"}}
+  },
+  "systemBefore": {
+    "items": [
+      {
+        "id": "10000000-0000-4000-8000-000000000004",
+        "roleDefinitionId": "20000000-0000-4000-8000-000000000003",
+        "roleName": "super-admin",
+        "principalType": "user",
+        "principalId": "30000000-0000-4000-8000-000000000003",
+        "scopeType": "system",
+        "scopeId": "",
+        "notBefore": null,
+        "expiresAt": null,
+        "createdBy": "30000000-0000-4000-8000-000000000002",
+        "createdAt": "2026-12-01T00:00:00Z"
+      }
+    ],
+    "totalCount": 1
+  },
+  "lastAdmin": {
+    "status": 409,
+    "body": {"error": {"code": "last_admin", "message": "fixture last-admin protection"}}
+  }
+}
