@@ -4,8 +4,11 @@ package preset
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"strings"
 
+	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -13,22 +16,15 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-const compilePath = "/trigger-presets/compile"
 const formVersion = 1
 
-// CompilePOST sends a JSON POST to the API-relative compile path and decodes the
-// response. ProviderData is the configured Hub client. Errors must be safe to
-// display as Terraform diagnostics.
-type CompilePOST func(ctx context.Context, providerData any, path string, body, result any) error
-
-// NewDataSource returns the trigger preset data source with its Compile binding.
-func NewDataSource(post CompilePOST) datasource.DataSource {
-	return &dataSource{post: post}
+// NewDataSource returns the trigger preset data source.
+func NewDataSource() datasource.DataSource {
+	return &dataSource{}
 }
 
 type dataSource struct {
-	post         CompilePOST
-	providerData any
+	client *hub.Client
 }
 
 var _ datasource.DataSourceWithConfigure = (*dataSource)(nil)
@@ -116,8 +112,16 @@ func (*dataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *d
 	}
 }
 
-func (d *dataSource) Configure(_ context.Context, req datasource.ConfigureRequest, _ *datasource.ConfigureResponse) {
-	d.providerData = req.ProviderData
+func (d *dataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	if req.ProviderData == nil {
+		return
+	}
+	client, ok := req.ProviderData.(*hub.Client)
+	if !ok || client == nil {
+		resp.Diagnostics.AddError("Unexpected Scion provider configuration", "The trigger preset data source requires a configured Hub client.")
+		return
+	}
+	d.client = client
 }
 
 func (d *dataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
@@ -126,7 +130,7 @@ func (d *dataSource) Read(ctx context.Context, req datasource.ReadRequest, resp 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if d.post == nil || d.providerData == nil {
+	if d.client == nil {
 		resp.Diagnostics.AddError("Hub compiler not configured", "Configure the Scion provider before reading trigger presets.")
 		return
 	}
@@ -150,10 +154,20 @@ func (d *dataSource) Read(ctx context.Context, req datasource.ReadRequest, resp 
 	}
 
 	var result compileResponse
-	if err := d.post(ctx, d.providerData, compilePath, compileRequest{
-		Preset: presetID,
-		Fields: object,
-	}, &result); err != nil {
+	response, err := d.client.Do(ctx, hub.Request{
+		Method:   http.MethodPost,
+		Segments: []string{"trigger-presets", "compile"},
+		Body:     compileRequest{Preset: presetID, Fields: object},
+	}, &result)
+	if response.StatusCode >= 200 && response.StatusCode < 300 && response.StatusCode != http.StatusOK {
+		detail := fmt.Sprintf("The Hub compiler returned HTTP %d; expected HTTP 200.", response.StatusCode)
+		if response.RequestID != "" {
+			detail += " Request ID: " + response.RequestID + "."
+		}
+		resp.Diagnostics.AddError("Unexpected trigger preset response", detail)
+		return
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Cannot compile trigger preset", err.Error())
 		return
 	}

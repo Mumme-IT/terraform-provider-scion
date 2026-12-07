@@ -2,15 +2,21 @@ package preset
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
@@ -33,6 +39,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+const fixtureToken = "scion-preset-fixture-token"
+
 type testProvider struct{}
 
 func (testProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -42,40 +50,21 @@ func (testProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp
 func (testProvider) Schema(context.Context, provider.SchemaRequest, *provider.SchemaResponse) {}
 
 func (testProvider) Configure(_ context.Context, _ provider.ConfigureRequest, resp *provider.ConfigureResponse) {
-	resp.DataSourceData = os.Getenv("SCION_T03_FIXTURE_RESPONSE")
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(os.Getenv("SCION_T03_FIXTURE_CERT"))) {
+		resp.Diagnostics.AddError("Fixture configuration failed", "The fixture certificate is missing or invalid.")
+		return
+	}
+	client, err := hub.NewWithRootCAs(os.Getenv("SCION_T03_FIXTURE_ENDPOINT"), fixtureToken, roots)
+	if err != nil {
+		resp.Diagnostics.AddError("Fixture configuration failed", err.Error())
+		return
+	}
+	resp.DataSourceData = client
 }
 
 func (testProvider) DataSources(context.Context) []func() datasource.DataSource {
-	return []func() datasource.DataSource{func() datasource.DataSource {
-		return NewDataSource(func(_ context.Context, providerData any, path string, body, result any) error {
-			if path != "/trigger-presets/compile" {
-				return fmt.Errorf("unexpected compile path: %s", path)
-			}
-			encoded, err := json.Marshal(body)
-			if err != nil {
-				return err
-			}
-			var request struct {
-				Preset string         `json:"preset"`
-				Fields map[string]any `json:"fields"`
-			}
-			if err := json.Unmarshal(encoded, &request); err != nil {
-				return err
-			}
-			expectedFields := map[string]any{
-				"on": "pull_request", "label": "agent:review", "include_forks": false,
-				"allow_bots": false, "subject_mode": "new",
-			}
-			if request.Preset != "github.label_added" || !reflect.DeepEqual(request.Fields, expectedFields) {
-				return fmt.Errorf("unexpected compile request: %s", encoded)
-			}
-			payload, err := os.ReadFile(providerData.(string))
-			if err != nil {
-				return err
-			}
-			return json.Unmarshal(payload, result)
-		})
-	}}
+	return []func() datasource.DataSource{NewDataSource}
 }
 
 func (testProvider) Resources(context.Context) []func() resource.Resource {
@@ -139,6 +128,10 @@ func TestTerraformPlan(t *testing.T) {
 	golden := read(t, "testdata/label_added__on_pr.json")
 	write(t, configPath, config)
 	write(t, responsePath, golden)
+	var status atomic.Int32
+	status.Store(http.StatusOK)
+	server := startCompileFixture(t, responsePath, &status)
+	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 
 	run := func(args ...string) (string, error) {
 		t.Helper()
@@ -148,7 +141,8 @@ func TestTerraformPlan(t *testing.T) {
 			"TF_CLI_CONFIG_FILE="+filepath.Join(dir, "terraform.rc"),
 			"TF_DATA_DIR="+filepath.Join(dir, ".terraform"),
 			"TF_IN_AUTOMATION=1", "SCION_T03_TEST_PROVIDER=1",
-			"SCION_T03_FIXTURE_RESPONSE="+responsePath,
+			"SCION_T03_FIXTURE_ENDPOINT="+server.URL+"/api/v1",
+			"SCION_T03_FIXTURE_CERT="+string(certificate),
 		)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
@@ -174,6 +168,7 @@ func TestTerraformPlan(t *testing.T) {
 	const labelRule = "event.attributes.label == 'agent:review' && event.attributes.is_pull_request == 'true' && event.attributes.is_fork == 'false' && event.attributes.sender_type != 'Bot'"
 	const senderRule = "('sender_id' in event.attributes) && event.attributes.sender_id == '12345'"
 	assertPlan(t, plan, labelRule, senderRule, "create")
+	t.Run("planned CEL rules", func(t *testing.T) { assertCELMatches(t, labelRule, senderRule) })
 	mustRun("apply", "-no-color", "plan")
 	mustRun("plan", "-no-color", "-detailed-exitcode")
 
@@ -225,11 +220,79 @@ func TestTerraformPlan(t *testing.T) {
 
 		write(t, configPath, strings.Replace(config, "var.template", "data.scion_trigger_preset.pr_label.form.fields.label", 1))
 		write(t, responsePath, strings.Replace(golden, `"label": "agent:review"`, `"label": "${event.attributes.head_ref}"`, 1))
+		t.Cleanup(func() {
+			write(t, configPath, config)
+			write(t, responsePath, golden)
+		})
 		out, err = run("plan", "-no-color")
 		if err == nil || !strings.Contains(out, "Invalid dispatch template") {
 			t.Fatalf("expected template diagnostic after resolving the data source, got %v\n%s", err, out)
 		}
 	})
+	t.Run("unexpected success status", func(t *testing.T) {
+		status.Store(http.StatusAccepted)
+		t.Cleanup(func() { status.Store(http.StatusOK) })
+		out, err := run("plan", "-no-color")
+		if err == nil || !strings.Contains(out, "returned HTTP 202; expected HTTP 200") ||
+			!strings.Contains(out, "fixture-compile") {
+			t.Fatalf("expected status diagnostic with request ID, got %v\n%s", err, out)
+		}
+	})
+	t.Run("compiler error", func(t *testing.T) {
+		status.Store(http.StatusBadRequest)
+		write(t, responsePath, `{"error":{"code":"validation_error","message":"fixture-unredacted-error-detail"}}`)
+		t.Cleanup(func() {
+			status.Store(http.StatusOK)
+			write(t, responsePath, golden)
+		})
+		out, err := run("plan", "-no-color")
+		if err == nil || !strings.Contains(out, "HTTP 400 (validation_error)") ||
+			!strings.Contains(out, "fixture-compile") || strings.Contains(out, "fixture-unredacted-error-detail") {
+			t.Fatalf("expected redacted compiler diagnostic with status and request ID, got %v\n%s", err, out)
+		}
+	})
+}
+
+func startCompileFixture(t *testing.T, responsePath string, status *atomic.Int32) *httptest.Server {
+	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.RequestURI() != "/api/v1/trigger-presets/compile" ||
+			r.Header.Get("Authorization") != "Bearer "+fixtureToken || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("unexpected compile request: %s %s", r.Method, r.URL.RequestURI())
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var request struct {
+			Preset string         `json:"preset"`
+			Fields map[string]any `json:"fields"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("invalid compile request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		expectedFields := map[string]any{
+			"on": "pull_request", "label": "agent:review", "include_forks": false,
+			"allow_bots": false, "subject_mode": "new",
+		}
+		if request.Preset != "github.label_added" || !reflect.DeepEqual(request.Fields, expectedFields) {
+			t.Errorf("unexpected compile request: %+v", request)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		payload, err := os.ReadFile(responsePath)
+		if err != nil {
+			t.Errorf("cannot read fixture response: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Request-ID", "fixture-compile")
+		w.WriteHeader(int(status.Load()))
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(server.Close)
+	return server
 }
 
 func assertPlan(t *testing.T, raw, labelRule, senderRule, action string) {
