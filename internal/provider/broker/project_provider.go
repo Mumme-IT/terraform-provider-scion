@@ -30,9 +30,11 @@ type projectProviderResource struct {
 var (
 	_ resource.ResourceWithConfigure   = (*projectProviderResource)(nil)
 	_ resource.ResourceWithImportState = (*projectProviderResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*projectProviderResource)(nil)
 )
 
 type projectProviderState struct {
+	projectProviderScope
 	ID             string       `tfsdk:"id"`
 	ProjectID      string       `tfsdk:"project_id"`
 	BrokerID       string       `tfsdk:"broker_id"`
@@ -52,7 +54,7 @@ func (r *projectProviderResource) Metadata(_ context.Context, req resource.Metad
 
 func (r *projectProviderResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Links an existing runtime broker to one project. The Hub requires project update rights and broker-side consent to create the link. Creating the first link can set the project's default runtime broker. Destroy unlinks the broker from this project only and does not reset that default. This API has no conditional writes; manage the link with a single writer.",
+		Description: "Links an existing runtime broker to one project. The Hub requires project update rights and broker-side consent to create the link. Creating the first link can set the project's default runtime broker. Destroy unlinks the broker from this project only and does not reset that default. This API has no conditional writes; manage the link with a single writer. The resource uses the authenticated caller's own profile to bind state to the Hub API base and principal. Verify and re-import any link whose prior state lacks this binding.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, Description: "Import identifier in project UUID/broker UUID format."},
 			"project_id": schema.StringAttribute{
@@ -68,13 +70,16 @@ func (r *projectProviderResource) Schema(_ context.Context, _ resource.SchemaReq
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplaceIfConfigured()},
 				Description:   "Optional absolute path on the broker host. An empty string requests no path. When omitted, Terraform observes the path without managing it. Changing a configured path requires unlinking and relinking. With a path on an embedded broker, the Hub can initialize a .scion directory.",
 			},
-			"broker_name":     schema.StringAttribute{Computed: true},
-			"status":          schema.StringAttribute{Computed: true, Description: "Observed broker status. An offline broker does not imply an absent link."},
-			"last_seen":       schema.StringAttribute{Computed: true, Description: "Last recorded contact, in RFC 3339 format when available."},
-			"linked_by":       schema.StringAttribute{Computed: true, Description: "Identity that linked the broker, when reported by the Hub."},
-			"linked_at":       schema.StringAttribute{Computed: true, Description: "Link time in RFC 3339 format, when reported by the Hub."},
-			"admin_managed":   schema.BoolAttribute{Computed: true},
-			"policy_eligible": schema.BoolAttribute{Computed: true, Description: "Observed eligibility under the Hub broker policy. Does not prove consent or dispatch readiness."},
+			"broker_name":      schema.StringAttribute{Computed: true},
+			"status":           schema.StringAttribute{Computed: true, Description: "Observed broker status. An offline broker does not imply an absent link."},
+			"last_seen":        schema.StringAttribute{Computed: true, Description: "Last recorded contact, in RFC 3339 format when available."},
+			"linked_by":        schema.StringAttribute{Computed: true, Description: "Identity that linked the broker, when reported by the Hub."},
+			"linked_at":        schema.StringAttribute{Computed: true, Description: "Link time in RFC 3339 format, when reported by the Hub."},
+			"admin_managed":    schema.BoolAttribute{Computed: true},
+			"policy_eligible":  schema.BoolAttribute{Computed: true, Description: "Observed eligibility under the Hub broker policy. Does not prove consent or dispatch readiness."},
+			hubFingerprintAttr: schema.StringAttribute{Computed: true, Description: "Fingerprint of the normalized Hub API base, without credentials."},
+			principalFingerprintAttr: schema.StringAttribute{Computed: true,
+				Description: "Fingerprint of the authenticated principal's kind and ID, without the token."},
 		},
 	}
 }
@@ -86,10 +91,20 @@ func (r *projectProviderResource) Configure(_ context.Context, req resource.Conf
 func (r *projectProviderResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var projectID, brokerID string
 	var localPath types.String
+	scope := plannedProjectProviderScope(ctx, req.Plan, &resp.Diagnostics)
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("project_id"), &projectID)...)
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, pathBrokerID, &brokerID)...)
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("local_path"), &localPath)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if scope.HubFingerprint.ValueString() == "" {
+		resp.Diagnostics.AddError("Unbound project provider plan", "Create a new plan with the intended Hub and principal before linking.")
+		return
+	}
+	scope, err := r.confirmScope(ctx, scope)
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot verify project provider plan", err.Error())
 		return
 	}
 	id := projectID + "/" + brokerID
@@ -137,7 +152,7 @@ func (r *projectProviderResource) Create(ctx context.Context, req resource.Creat
 	default:
 		// Record the persisted timestamp, which can have less precision than
 		// the timestamp in the Hub's create response.
-		resp.Diagnostics.Append(resp.State.Set(ctx, providerState(*current))...)
+		resp.Diagnostics.Append(resp.State.Set(ctx, providerState(*current, scope))...)
 	}
 }
 
@@ -165,7 +180,7 @@ func (r *projectProviderResource) Read(ctx context.Context, req resource.ReadReq
 	case link == nil:
 		resp.State.RemoveResource(ctx)
 	default:
-		resp.Diagnostics.Append(resp.State.Set(ctx, providerState(*link))...)
+		resp.Diagnostics.Append(resp.State.Set(ctx, providerState(*link, state.projectProviderScope))...)
 	}
 }
 
@@ -222,6 +237,11 @@ func (r *projectProviderResource) ImportState(ctx context.Context, req resource.
 		resp.Diagnostics.AddError("Invalid project provider import ID", "Use projectUUID/brokerUUID with canonical lowercase UUIDs.")
 		return
 	}
+	scope, err := r.confirmScope(ctx, projectProviderScope{})
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot verify project provider import scope", err.Error())
+		return
+	}
 	link, err := LookupProjectProvider(ctx, r.client, projectID, brokerID)
 	switch {
 	case err != nil:
@@ -229,13 +249,16 @@ func (r *projectProviderResource) ImportState(ctx context.Context, req resource.
 	case link == nil:
 		resp.Diagnostics.AddError("Cannot import absent project provider", fmt.Sprintf("The Hub has no explicit link %s.", req.ID))
 	default:
-		resp.Diagnostics.Append(resp.State.Set(ctx, providerState(*link))...)
+		resp.Diagnostics.Append(resp.State.Set(ctx, providerState(*link, scope))...)
 	}
 }
 
 func (r *projectProviderResource) readCurrentLink(ctx context.Context, state projectProviderState) (*ProjectProvider, error) {
 	if state.ID != state.ProjectID+"/"+state.BrokerID {
 		return nil, errors.New("the stored project provider ID does not match its project and broker IDs")
+	}
+	if err := r.verifyStateScope(ctx, state.projectProviderScope); err != nil {
+		return nil, err
 	}
 	link, err := LookupProjectProvider(ctx, r.client, state.ProjectID, state.BrokerID)
 	if err != nil || link == nil {
@@ -252,9 +275,10 @@ func (s projectProviderState) linkChanged(link *ProjectProvider) bool {
 		(!s.LinkedAt.IsNull() && !s.LinkedAt.Equal(timestampValue(link.LinkedAt)))
 }
 
-func providerState(link ProjectProvider) projectProviderState {
+func providerState(link ProjectProvider, scope projectProviderScope) projectProviderState {
 	return projectProviderState{
-		ID: link.ProjectID + "/" + link.BrokerID, ProjectID: link.ProjectID, BrokerID: link.BrokerID,
+		projectProviderScope: scope,
+		ID:                   link.ProjectID + "/" + link.BrokerID, ProjectID: link.ProjectID, BrokerID: link.BrokerID,
 		BrokerName: link.BrokerName, LocalPath: types.StringValue(link.LocalPath), Status: link.Status,
 		LastSeen: timestampValue(link.LastSeen), LinkedBy: link.LinkedBy, LinkedAt: timestampValue(link.LinkedAt),
 		AdminManaged: link.AdminManaged, PolicyEligible: types.BoolPointerValue(link.PolicyEligible),

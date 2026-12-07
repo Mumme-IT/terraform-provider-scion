@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,7 +52,7 @@ func (fixtureProvider) Configure(_ context.Context, _ provider.ConfigureRequest,
 		resp.Diagnostics.AddError("Fixture configuration failed", "The fixture certificate is missing or invalid.")
 		return
 	}
-	client, err := hub.NewWithRootCAs(os.Getenv("SCION_B01_FIXTURE_ENDPOINT"), fixtureToken, roots)
+	client, err := hub.NewWithRootCAs(os.Getenv("SCION_B01_FIXTURE_ENDPOINT"), os.Getenv("SCION_B01_FIXTURE_TOKEN"), roots)
 	if err != nil {
 		resp.Diagnostics.AddError("Fixture configuration failed", err.Error())
 		return
@@ -73,9 +74,19 @@ func (fixtureProvider) Actions(context.Context) []func() action.Action {
 
 const resourceAddress = "scion_project_provider.link"
 
+const (
+	fixtureUser         = "10000000-0000-0000-0000-000000000001"
+	fixtureOtherUser    = "10000000-0000-0000-0000-000000000002"
+	fixtureRotatedToken = "scion-broker-fixture-rotated-token"
+	fixtureOtherToken   = "scion-broker-fixture-other-token"
+	fixtureNoProfile    = "scion-broker-fixture-no-profile"
+)
+
 type linkFixture struct {
 	mu         sync.Mutex
 	links      map[string]string
+	calls      int
+	addressed  int
 	writes     []string
 	listStatus int
 	postStatus int
@@ -87,6 +98,10 @@ func (f *linkFixture) serve(t *testing.T, w http.ResponseWriter, r *http.Request
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	collection := "/api/v1/projects/" + projectID + "/providers"
+	f.calls++
+	if r.URL.Path != "/api/v1/auth/me" {
+		f.addressed++
+	}
 	row := func(project, path string) string {
 		return fmt.Sprintf(`{"projectId":%q,"brokerId":%q,"brokerName":"builder","localPath":%q,"status":"offline","linkedBy":"user-1","linkedAt":"2026-03-01T10:11:12Z","policyEligible":true}`, project, brokerID, path)
 	}
@@ -94,6 +109,21 @@ func (f *linkFixture) serve(t *testing.T, w http.ResponseWriter, r *http.Request
 		f.writes = append(f.writes, r.Method+" "+r.URL.Path)
 	}
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/auth/me":
+		user := fixtureUser
+		switch r.Header.Get("Authorization") {
+		case "Bearer " + fixtureToken, "Bearer " + fixtureRotatedToken:
+		case "Bearer " + fixtureOtherToken:
+			user = fixtureOtherUser
+		case "Bearer " + fixtureNoProfile:
+			w.WriteHeader(http.StatusForbidden)
+			return
+		default:
+			t.Error("missing fixture credential")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprintf(w, `{"id":%q,"principalKind":"user","credentialKind":"uat","credentialScope":%q}`, user, "project:"+projectID)
 	case r.Method == http.MethodGet && r.URL.Path == collection:
 		if f.listStatus != 0 {
 			w.WriteHeader(f.listStatus)
@@ -321,6 +351,11 @@ type terraformFixture struct {
 
 func startTerraform(t *testing.T, handler http.HandlerFunc) terraformFixture {
 	t.Helper()
+	return newTerraformFixture(t).withHub(startFixture(t, handler), fixtureToken)
+}
+
+func newTerraformFixture(t *testing.T) terraformFixture {
+	t.Helper()
 	bin, err := exec.LookPath("terraform")
 	if err != nil {
 		t.Skip("terraform is not installed")
@@ -339,11 +374,16 @@ func startTerraform(t *testing.T, handler http.HandlerFunc) terraformFixture {
 	}
 	rc := filepath.Join(dir, "terraform.rc")
 	writeFile(t, rc, fmt.Sprintf("provider_installation {\n dev_overrides { \"local/scion\" = %q }\n}\n", binDir))
-	server := startFixture(t, handler)
-	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 	return terraformFixture{t: t, bin: bin, dir: dir, env: append(os.Environ(),
 		"TF_CLI_CONFIG_FILE="+rc, "TF_DATA_DIR="+filepath.Join(dir, ".terraform"), "TF_IN_AUTOMATION=1",
-		"SCION_B01_TEST_PROVIDER=1", "SCION_B01_FIXTURE_ENDPOINT="+server.URL, "SCION_B01_FIXTURE_CERT="+string(certificate))}
+		"SCION_B01_TEST_PROVIDER=1")}
+}
+
+func (f terraformFixture) withHub(server *httptest.Server, token string) terraformFixture {
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	f.env = append(append([]string(nil), f.env...), "SCION_B01_FIXTURE_ENDPOINT="+server.URL, "SCION_B01_FIXTURE_CERT="+string(cert),
+		"SCION_B01_FIXTURE_TOKEN="+token)
+	return f
 }
 
 func (f terraformFixture) config(body string) {
