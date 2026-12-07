@@ -1,13 +1,13 @@
 {
   "system": [
     {
-      "uri": "scion://fixture-system",
+      "uri": "scion-platform://fixture-system",
       "scope": "platform"
     }
   ],
   "user_defined": [
     {
-      "uri": "scion://fixture-shared",
+      "uri": "skill://fixture-shared",
       "as": "shared",
       "optional": true
     }

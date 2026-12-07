@@ -1,4 +1,4 @@
-// Package startsettings reads metadata for Scion agent pre-start hooks.
+// Package startsettings exposes Scion pre-start hook metadata and injected skills.
 package startsettings
 
 import (

@@ -199,15 +199,34 @@ func (fixtureProvider) Schema(context.Context, provider.SchemaRequest, *provider
 
 func (p fixtureProvider) Configure(_ context.Context, _ provider.ConfigureRequest, resp *provider.ConfigureResponse) {
 	resp.DataSourceData = p.client
+	resp.ResourceData = p.client
 }
 
 func (fixtureProvider) DataSources(context.Context) []func() datasource.DataSource {
-	return []func() datasource.DataSource{startsettings.NewPreStartHooksDataSource, startsettings.NewPreStartHookDataSource}
+	return []func() datasource.DataSource{
+		startsettings.NewPreStartHooksDataSource,
+		startsettings.NewPreStartHookDataSource,
+		startsettings.NewInjectedSkillDataSource,
+		startsettings.NewInjectedSkillsDataSource,
+		startsettings.NewHubInjectedSkillsDataSource,
+	}
 }
 
-func (fixtureProvider) Resources(context.Context) []func() resource.Resource { return nil }
+func (fixtureProvider) Resources(context.Context) []func() resource.Resource {
+	return []func() resource.Resource{startsettings.NewInjectedSkillResource}
+}
 
 func fixture(t *testing.T, source string, handler http.HandlerFunc) (tfprotov6.ProviderServer, *tfprotov6.Schema) {
+	t.Helper()
+	server, schemas := protocolFixture(t, handler)
+	schema := schemas.DataSourceSchemas[source]
+	if schema == nil {
+		t.Fatalf("missing schema for %s", source)
+	}
+	return server, schema
+}
+
+func protocolFixture(t *testing.T, handler http.HandlerFunc) (tfprotov6.ProviderServer, *tfprotov6.GetProviderSchemaResponse) {
 	t.Helper()
 	hubServer := httptest.NewTLSServer(handler)
 	t.Cleanup(hubServer.Close)
@@ -222,17 +241,13 @@ func fixture(t *testing.T, source string, handler http.HandlerFunc) (tfprotov6.P
 	if err != nil || len(schemas.Diagnostics) != 0 {
 		t.Fatalf("get provider schema: %v, %+v", err, schemas)
 	}
-	schema := schemas.DataSourceSchemas[source]
-	if schema == nil {
-		t.Fatalf("missing schema for %s", source)
-	}
 	configured, err := server.ConfigureProvider(t.Context(), &tfprotov6.ConfigureProviderRequest{
 		Config: &tfprotov6.DynamicValue{JSON: []byte(`{}`)},
 	})
 	if err != nil || len(configured.Diagnostics) != 0 {
 		t.Fatalf("configure provider: %v, %+v", err, configured)
 	}
-	return server, schema
+	return server, schemas
 }
 
 func read(t *testing.T, server tfprotov6.ProviderServer, source string, config map[string]string) *tfprotov6.ReadDataSourceResponse {
