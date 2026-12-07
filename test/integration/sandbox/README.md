@@ -28,11 +28,15 @@ Der Nachweis gilt für Scion `8333e761f381d4baa0ea8019712aa76ec97ea03d`.
   [CEL-Regeln der Spezifikation](../../../docs/provider-spec.md), den
   Subject-Modus `new` und eine `dispatch_agent`-Aktion mit Template-UUID
   und `githubToken: "installation"`. Kein Branch, `ackComment`, Ephemeral-Modus,
-  `untrustedVars` oder `noAuth`. Der Test verwendet diesen wörtlichen Aktions-Task:
+  `untrustedVars` oder `noAuth`. Nur für dieses geschützte Probe-Szenario
+  den allgemeinen Review-Task aus dem T08-Review-Beispiel durch den
+  exakten Wortlaut von `PROBE_TASK` aus [`verify.py`](verify.py) ersetzen:
 
-  ```text
-  Run python3 -I /opt/scion-t07/event_file_probe.py once. Do not run other commands, print the event file, or change anything.
+  ```hcl
+  task = "Run python3 -I /opt/scion-t07/event_file_probe.py once. Do not run other commands, print the event file, or change anything."
   ```
+
+  Das normale Review-HCL bleibt unverändert.
 
 - Der Betreiber bestätigt Budget, Cleanup-Verantwortung und einen
   kurzlebigen Hub-Bearer mit vollständiger Lesesicht nur im Testprojekt.
@@ -134,7 +138,7 @@ angeforderte URLs und Hub-Fehlertexte erscheinen nicht im Log.
 
 ## Auswertung
 
-- `T07 BESTANDEN`, Exitcode `0`: Das frische, verarbeitete Event entspricht
+- `T07 POSITIVPFAD BESTANDEN`, Exitcode `0`: Das frische, verarbeitete Event entspricht
   der offiziellen Delivery und dem erwarteten Label-Delta. Die vollständige
   Fire-Liste für genau diese Trigger- und Event-ID enthält genau einen
   terminalen `dispatch_agent` mit `status=fired`. Beide Agent-Referenzen
@@ -153,8 +157,13 @@ angeforderte URLs und Hub-Fehlertexte erscheinen nicht im Log.
   Weiterleitungen. Wartebudget inklusive aller Reads: standardmäßig
   120 Sekunden, mit `--timeout` zwischen 1 und 300 Sekunden. Bei fehlender
   Sicht auf Event oder Agent kann ein `404` auch durch Berechtigungen
-  entstehen. Ein Timeout belegt weder Erfolg noch Ablehnung.
+  entstehen. Auch bei `status=processed` kann ein Fire noch nicht terminal
+  sein. Bei einer vollständigen, leeren Fire-Liste oder einem nicht terminalen
+  Fire wartet der Prüfer nur bis zum Zeitlimit. Mehr als ein Fire führt zum
+  Abbruch. Ein Timeout belegt weder Erfolg noch Ablehnung.
 
+Exitcode `0` ist weder eine T07- noch eine T08-Freigabe. Der Prüfer deckt
+nur Treffer, Redelivery und Event-Datei ab, nicht die gesamte T07-Fallmatrix.
 Die Negativfälle der Fallmatrix bleiben eigene Fälle. Andere Sender, falsche
 Deltas, Issues, Forks, Bots, Pause und Dispatch-Fehler brauchen nachgewiesenen
 Worker-Fortschritt und eigene Belege. Eine fehlende `sender_id` gehört in die
@@ -179,3 +188,5 @@ Response-Felder. `pkg/hub/action_dispatch_agent.go`, `pkg/hub/trigger_dispatch.g
 Projektionsmarker und die Übergabe der Event-Datei. Das Agent-Readback und
 die angewendete Konfiguration folgen `pkg/hub/handlers_projects_core.go`,
 `pkg/hub/handlers_agents_core.go` und `pkg/store/models.go`.
+`pkg/hub/trigger/fire_retry_test.go` belegt ein verarbeitetes Event mit
+einem noch wartenden Fire.

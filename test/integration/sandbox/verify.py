@@ -263,7 +263,9 @@ def check_fire(hub, scope, event_id, received):
         "triggerId": scope["trigger_id"], "eventId": event_id, "limit": 2,
     })
     rows = complete_rows(result, "fires")
-    require(len(rows) == 1, "Verarbeitetes Event hat nicht genau einen Fire für diesen Trigger.")
+    if not rows:
+        return None
+    require(len(rows) == 1, "Verarbeitetes Event hat mehr als einen Fire für diesen Trigger.")
     row = rows[0]
     require(
         row.get("triggerId") == scope["trigger_id"] and row.get("eventId") == event_id
@@ -339,7 +341,7 @@ def wait_for_dispatch(hub, scope, delivery, event_id):
             row = hub.get(f"/trigger-events/{event_id}", "Event", missing_is_pending=True)
             received = check_event(row, scope, delivery, event_id) if row is not None else None
             if received is not None:
-                pending = "Fire ist noch nicht terminal."
+                pending = "Kein sichtbarer terminaler Fire für Trigger und Event."
                 fire = check_fire(hub, scope, event_id, received)
                 if fire is not None:
                     fire_id, agent_id = fire
@@ -376,7 +378,10 @@ def verify(hub, scope, receipt, redelivery, marker, protected):
     if not redelivery or marker is None:
         print("T07 OFFEN: Laufzeitstart sichtbar; Redelivery und vertrauenswürdiger Event-Datei-Beleg sind Pflicht.")
         return 2
-    print("T07 BESTANDEN: Event verarbeitet, Fire erfolgreich, Agent gestartet, Event-Datei und Redelivery bestätigt.")
+    print(
+        "T07 POSITIVPFAD BESTANDEN: Event verarbeitet, Fire erfolgreich, "
+        "Agent gestartet, Event-Datei und Redelivery bestätigt."
+    )
     return 0
 
 

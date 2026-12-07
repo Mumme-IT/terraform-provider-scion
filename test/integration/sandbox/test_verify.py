@@ -217,7 +217,8 @@ class SandboxTest(unittest.TestCase):
         self.assertIn("OFFEN", text)
         self.assertNotIn(AGENT, text)
         text = self.invoke(self.options() + self.evidence() + ["--protected-evidence"], 0)
-        self.assertIn("BESTANDEN", text)
+        self.assertIn("T07 POSITIVPFAD BESTANDEN", text)
+        self.assertNotIn("T07 BESTANDEN", text)
         self.assertIn(f"agent={AGENT}", text)
         self.assertIn("redelivery=duplicate", text)
 
@@ -270,6 +271,34 @@ class SandboxTest(unittest.TestCase):
         text = self.invoke(self.options() + self.evidence() + ["--timeout", "1"], 1)
         self.assertIn("Zeitlimit erreicht", text)
         self.assertNotIn("/trigger-fires", self.calls)
+
+    def test_processed_event_waits_for_a_visible_and_terminal_fire(self):
+        args = self.options() + self.evidence()
+        self.responses["/trigger-fires"] = (200, {"fires": [], "totalCount": 0})
+        next_replies = iter((
+            (200, {"fires": [dict(self.fire, status="waiting")], "totalCount": 1}),
+            (200, self.fires),
+        ))
+
+        def advance(_seconds):
+            self.responses["/trigger-fires"] = next(next_replies)
+
+        with patch("verify.time.sleep", side_effect=advance):
+            self.invoke(args, 0)
+        self.assertEqual(self.calls.count("/trigger-fires"), 3)
+
+    def test_processed_event_with_no_fire_times_out_and_multiple_fires_abort(self):
+        args = self.options() + self.evidence() + ["--timeout", "1"]
+        self.responses["/trigger-fires"] = (200, {"fires": [], "totalCount": 0})
+        text = self.invoke(args, 1)
+        self.assertIn("Zeitlimit erreicht", text)
+        self.assertNotIn(f"/agents/{AGENT}", self.calls)
+
+        fires = [self.fire, dict(self.fire, id=OTHER)]
+        self.responses["/trigger-fires"] = (200, {"fires": fires, "totalCount": 2})
+        text = self.invoke(args, 1)
+        self.assertIn("mehr als einen Fire", text)
+        self.assertNotIn(f"/agents/{AGENT}", self.calls)
 
 
 if __name__ == "__main__":
