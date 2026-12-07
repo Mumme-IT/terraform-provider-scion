@@ -52,13 +52,12 @@ func (fixtureProvider) Configure(_ context.Context, _ provider.ConfigureRequest,
 		resp.Diagnostics.AddError("Fixture client", err.Error())
 		return
 	}
-	resp.ResourceData = client
 	resp.DataSourceData = client
 	resp.ActionData = client
 }
 
 func (fixtureProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{NewResource}
+	return nil
 }
 
 func (fixtureProvider) DataSources(context.Context) []func() datasource.DataSource {
@@ -148,132 +147,49 @@ func requireWrites(t *testing.T, f *fixtureHub, wanted ...string) {
 	}
 }
 
-func resourceConfig(labels string) string {
+func agentLookupConfig() string {
 	return fmt.Sprintf(`
-resource "scion_agent" "target" {
-  project_id  = %q
-  name        = "worker"
-  template_id = %q
-  %s
+data "scion_agent" "target" {
+  project_id = %q
+  id         = %q
 }
-`, fixtureProject, fixtureTemplate, labels)
+output "phase" {
+  value = data.scion_agent.target.phase
+}
+`, fixtureProject, fixtureAgent)
 }
 
-func TestTerraformAgentResource(t *testing.T) {
+func TestTerraformAgentDataSources(t *testing.T) {
 	f := newFixture(t)
 	tf := terraformCLI(t, f)
-	config := resourceConfig(`labels = { owner = "one" }`)
-	tf.config(config + `
-data "scion_agent" "target" {
-  project_id = scion_agent.target.project_id
-  id         = scion_agent.target.id
-}
+	tf.config(agentLookupConfig() + fmt.Sprintf(`
 data "scion_agents" "project" {
-  project_id = scion_agent.target.project_id
-  depends_on = [scion_agent.target]
+  project_id = %q
 }
 output "id" {
   value = data.scion_agent.target.id
 }
-output "phase" {
-  value = scion_agent.target.phase
-}
 output "listed" {
   value = [for agent in data.scion_agents.project.agents : agent.id]
 }
-`)
+`, fixtureProject))
 	app := tf.run(0, "apply", "-no-color", "-auto-approve")
 	requireContains(t, app, `id = "`+fixtureAgent+`"`)
 	requireContains(t, app, `phase = "created"`)
 	requireContains(t, tf.run(0, "output", "-no-color", "listed"), fixtureAgent)
 	tf.run(0, "plan", "-no-color", "-detailed-exitcode")
-	tf.run(0, "show", "-json")
-	requireWrites(t, f, "POST "+collectionPath)
-
-	importer := terraformCLI(t, f)
-	importer.config(config)
-	requireContains(t, importer.run(1, "import", "-no-color", "scion_agent.target", fixtureAgent), "Invalid agent import ID")
-	requireContains(t, importer.run(1, "import", "-no-color", "scion_agent.target", otherProject+"/"+fixtureAgent),
-		"Cannot verify agent for import")
-	importer.run(0, "import", "-no-color", "scion_agent.target", fixtureProject+"/"+fixtureAgent)
-	importer.run(0, "plan", "-no-color", "-detailed-exitcode")
-	requireWrites(t, f, "POST "+collectionPath)
+	requireContains(t, tf.run(0, "show", "-json"), `"labels":{"owner":"one"}`)
 
 	f.mu.Lock()
 	f.row.Phase = "running"
-	f.row.StateVersion++
 	f.mu.Unlock()
 	requireContains(t, tf.run(0, "apply", "-no-color", "-auto-approve", "-refresh-only"), `phase = "running"`)
-	requireWrites(t, f, "POST "+collectionPath)
-
-	tf.config(resourceConfig(`labels = { owner = "two" }`))
-	tf.run(0, "plan", "-no-color", "-out=labels.plan")
-	f.mu.Lock()
-	f.row.Phase = "stopped"
-	f.row.StateVersion++
-	f.mu.Unlock()
-	tf.run(0, "apply", "-no-color", "labels.plan")
-	state := tf.run(0, "show", "-json")
-	requireContains(t, state, `"phase":"stopped"`)
-	requireContains(t, state, `"labels":{"owner":"two"}`)
-	f.mu.Lock()
-	cas, reserved := f.lastCAS, f.row.Labels["scion.dev/internal"]
-	f.mu.Unlock()
-	if cas != 3 || reserved != secretMarker {
-		t.Fatalf("patch did not use the refreshed revision or preserve the system label")
-	}
 
 	f.mu.Lock()
-	f.row.Labels["owner"] = "external"
-	f.row.StateVersion++
+	f.row = agentRow{}
 	f.mu.Unlock()
-	requireContains(t, tf.run(2, "plan", "-no-color", "-detailed-exitcode"), `"external"`)
-	tf.config(resourceConfig(`labels = {}`))
-	tf.run(0, "plan", "-no-color", "-out=stale.plan")
-	f.mu.Lock()
-	f.row.Labels["owner"] = "concurrent"
-	f.row.StateVersion++
-	f.mu.Unlock()
-	requireContains(t, tf.run(1, "apply", "-no-color", "stale.plan"), "Agent definition changed since the plan")
-	requireWrites(t, f, "POST "+collectionPath, "PATCH "+itemPath+"/labels")
-	tf.run(0, "apply", "-no-color", "-auto-approve")
-	requireContains(t, tf.run(0, "show", "-json"), `"labels":{}`)
-	tf.config(resourceConfig(""))
-	tf.run(0, "plan", "-no-color", "-detailed-exitcode")
-
-	tf.config(strings.Replace(resourceConfig(""), `"worker"`, `"replacement"`, 1))
-	requireContains(t, tf.run(1, "plan", "-no-color"), "Agent replacement is blocked")
-	tf.config(resourceConfig(""))
-	tf.run(0, "plan", "-no-color", "-out=replace.plan", "-replace=scion_agent.target")
-	requireContains(t, tf.run(1, "apply", "-no-color", "replace.plan"), "Agent deletion is blocked")
-
-	f.mu.Lock()
-	f.override = func(w http.ResponseWriter, r *http.Request) bool {
-		if r.URL.Path != itemPath {
-			return false
-		}
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]string{"message": secretMarker}})
-		return true
-	}
-	f.mu.Unlock()
-	requireContains(t, tf.run(1, "plan", "-no-color"), "agent absence is not confirmed")
-	requireContains(t, tf.run(0, "show", "-json"), fixtureAgent)
-	tf.config("")
-	requireContains(t, tf.run(1, "apply", "-refresh=false", "-no-color", "-auto-approve"), "Agent deletion is blocked")
-	requireContains(t, tf.run(0, "show", "-json"), fixtureAgent)
-	requireWrites(t, f, "POST "+collectionPath, "PATCH "+itemPath+"/labels", "PATCH "+itemPath+"/labels")
-}
-
-func TestTerraformLostAgentCreateResponse(t *testing.T) {
-	f := newFixture(t)
-	f.drop = true
-	tf := terraformCLI(t, f)
-	tf.config(strings.Replace(resourceConfig(""), fmt.Sprintf("  template_id = %q\n", fixtureTemplate), "", 1))
-	requireContains(t, tf.run(1, "apply", "-no-color", "-auto-approve"), fixtureProject+"/"+fixtureAgent)
-	requireContains(t, tf.run(1, "apply", "-no-color", "-auto-approve"), "Agent slug already exists")
-	requireWrites(t, f, "POST "+collectionPath)
-	tf.run(0, "import", "-no-color", "scion_agent.target", fixtureProject+"/"+fixtureAgent)
-	tf.run(0, "plan", "-no-color", "-detailed-exitcode")
+	requireContains(t, tf.run(1, "plan", "-no-color"), "Cannot read Scion agent")
+	requireWrites(t, f)
 }
 
 func TestTerraformAgentActionsAreExplicit(t *testing.T) {
@@ -292,17 +208,13 @@ func TestTerraformAgentActionsAreExplicit(t *testing.T) {
 	if major == 1 && minor < 14 {
 		t.Skip("Terraform Actions require 1.14 or later")
 	}
-	config := resourceConfig("") + `
-output "phase" {
-  value = scion_agent.target.phase
-}
-`
+	config := agentLookupConfig()
 	for _, operation := range []string{"start", "stop", "restart"} {
 		config += fmt.Sprintf(`
 action "scion_agent_%s" "target" {
   config {
-    project_id = scion_agent.target.project_id
-    agent_id   = scion_agent.target.id
+    project_id = data.scion_agent.target.project_id
+    agent_id   = data.scion_agent.target.id
   }
 }
 `, operation)
@@ -310,7 +222,7 @@ action "scion_agent_%s" "target" {
 	tf.config(config)
 	tf.run(0, "apply", "-no-color", "-auto-approve")
 	tf.run(0, "plan", "-no-color", "-detailed-exitcode")
-	requireWrites(t, f, "POST "+collectionPath)
+	requireWrites(t, f)
 	invoke := func(code int, operation string) string {
 		return tf.run(code, "apply", "-no-color", "-auto-approve", "-invoke=action.scion_agent_"+operation+".target")
 	}
@@ -323,7 +235,7 @@ action "scion_agent_%s" "target" {
 	f.row.Launch = &agentLaunch{State: "active", Active: true}
 	f.mu.Unlock()
 	requireContains(t, invoke(1, "restart"), "No lifecycle request was sent")
-	requireWrites(t, f, "POST "+collectionPath, "POST "+itemPath+"/start")
+	requireWrites(t, f, "POST "+itemPath+"/start")
 	f.mu.Lock()
 	f.row.Launch = &agentLaunch{State: "ended"}
 	f.override = func(w http.ResponseWriter, r *http.Request) bool {
@@ -359,6 +271,6 @@ action "scion_agent_%s" "target" {
 	f.mu.Unlock()
 	requireContains(t, invoke(1, "stop"), "unexpected Hub HTTP 202")
 	requireContains(t, invoke(1, "start"), "No lifecycle request was sent")
-	requireWrites(t, f, "POST "+collectionPath, "POST "+itemPath+"/start", "POST "+itemPath+"/restart",
+	requireWrites(t, f, "POST "+itemPath+"/start", "POST "+itemPath+"/restart",
 		"POST "+itemPath+"/restart", "POST "+itemPath+"/stop", "POST "+itemPath+"/start", "POST "+itemPath+"/stop")
 }

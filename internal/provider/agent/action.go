@@ -65,7 +65,7 @@ func (a *agentAction) Invoke(ctx context.Context, req action.InvokeRequest, resp
 		return
 	}
 	projectID, id := config.ProjectID.ValueString(), config.AgentID.ValueString()
-	if _, err := scope(ctx, a.client, projectID, ""); err != nil {
+	if err := verifyProjectScope(ctx, a.client, projectID); err != nil {
 		resp.Diagnostics.AddError("Cannot verify agent action scope", err.Error()+". No lifecycle request was sent.")
 		return
 	}

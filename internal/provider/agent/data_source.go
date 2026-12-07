@@ -8,6 +8,7 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -67,6 +68,63 @@ func (d *agentDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, 
 	resp.Schema = schema.Schema{Description: "Reads one agent by project and agent UUID.", Attributes: item}
 }
 
+type model struct {
+	ID              types.String `tfsdk:"id"`
+	ProjectID       types.String `tfsdk:"project_id"`
+	Name            types.String `tfsdk:"name"`
+	Slug            types.String `tfsdk:"slug"`
+	TemplateID      types.String `tfsdk:"template_id"`
+	Labels          types.Map    `tfsdk:"labels"`
+	Phase           types.String `tfsdk:"phase"`
+	Activity        types.String `tfsdk:"activity"`
+	ContainerStatus types.String `tfsdk:"container_status"`
+	RuntimeBrokerID types.String `tfsdk:"runtime_broker_id"`
+}
+
+func optionalString(value string) types.String {
+	if value == "" {
+		return types.StringNull()
+	}
+	return types.StringValue(value)
+}
+
+func snapshot(ctx context.Context, row agentRow, diags *diag.Diagnostics) model {
+	labels, conversion := types.MapValueFrom(ctx, types.StringType, managedLabels(row.Labels))
+	diags.Append(conversion...)
+	return model{
+		ID: types.StringValue(row.ID), ProjectID: types.StringValue(row.ProjectID),
+		Name: types.StringValue(row.Name), Slug: types.StringValue(row.Slug),
+		TemplateID: optionalString(row.AppliedConfig.TemplateID), Labels: labels,
+		Phase: types.StringValue(row.Phase), Activity: optionalString(row.Activity),
+		ContainerStatus: optionalString(row.ContainerStatus), RuntimeBrokerID: optionalString(row.RuntimeBrokerID),
+	}
+}
+
+type uuidValidator struct{}
+
+func (uuidValidator) Description(context.Context) string {
+	return "Must be a nonzero, canonical lowercase UUID."
+}
+
+func (v uuidValidator) MarkdownDescription(ctx context.Context) string { return v.Description(ctx) }
+
+func (v uuidValidator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if !req.ConfigValue.IsNull() && !req.ConfigValue.IsUnknown() && !validUUID(req.ConfigValue.ValueString()) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid Scion UUID", v.Description(ctx))
+	}
+}
+
+func configuredClient(data any, diags *diag.Diagnostics) *hub.Client {
+	if data == nil {
+		return nil
+	}
+	client, ok := data.(*hub.Client)
+	if !ok || client == nil {
+		diags.AddError("Unexpected Scion provider configuration", "This operation requires a configured Hub client.")
+	}
+	return client
+}
+
 type listItem struct {
 	ID              types.String `tfsdk:"id"`
 	Name            types.String `tfsdk:"name"`
@@ -94,7 +152,7 @@ func (d *agentDataSource) Read(ctx context.Context, req datasource.ReadRequest, 
 		return
 	}
 	projectID := config.ProjectID.ValueString()
-	if _, err := scope(ctx, d.client, projectID, ""); err != nil {
+	if err := verifyProjectScope(ctx, d.client, projectID); err != nil {
 		resp.Diagnostics.AddError("Cannot verify agent project scope", err.Error())
 		return
 	}
@@ -114,7 +172,7 @@ func (d *agentDataSource) readList(ctx context.Context, req datasource.ReadReque
 		return
 	}
 	projectID := config.ProjectID.ValueString()
-	if _, err := scope(ctx, d.client, projectID, ""); err != nil {
+	if err := verifyProjectScope(ctx, d.client, projectID); err != nil {
 		resp.Diagnostics.AddError("Cannot verify agent project scope", err.Error())
 		return
 	}

@@ -75,26 +75,17 @@ func TestCompactAgentPages(t *testing.T) {
 func TestAgentScopeVerification(t *testing.T) {
 	f := newFixture(t)
 	client := f.client()
-	project, err := scope(t.Context(), client, fixtureProject, "")
-	if err != nil || project.binding == "" || project.validateWorkspace() != nil {
-		t.Fatalf("expected a bound Git project with worktrees, got %v", err)
+	if err := verifyProjectScope(t.Context(), client, fixtureProject); err != nil {
+		t.Fatalf("expected scope verification for the project token, got %v", err)
 	}
 	for _, tc := range []struct {
-		name        string
-		userID      string
-		credScope   string
-		projectID   string
-		withRemote  bool
-		workspace   string
-		workspaceOK bool
-		wantError   string
+		name      string
+		credScope string
+		projectID string
+		wantError string
 	}{
-		{name: "changed user", userID: fixtureAgent, credScope: "project:" + fixtureProject, wantError: "differs from the binding"},
-		{name: "other project token", userID: fixtureUser, credScope: "project:" + otherProject, wantError: "did not verify a user credential"},
-		{name: "other project response", userID: fixtureUser, credScope: "project:" + fixtureProject, projectID: otherProject, wantError: "did not verify the requested project UUID"},
-		{name: "per-agent directories", userID: fixtureUser, credScope: "project:" + fixtureProject, projectID: fixtureProject, workspace: "per-agent", workspaceOK: true},
-		{name: "worktree without Git", userID: fixtureUser, credScope: "project:" + fixtureProject, projectID: fixtureProject, workspace: "worktree-per-agent"},
-		{name: "unknown mode", userID: fixtureUser, credScope: "project:" + fixtureProject, projectID: fixtureProject, withRemote: true, workspace: "unknown"},
+		{name: "other project token", credScope: "project:" + otherProject, wantError: "did not verify a user credential"},
+		{name: "other project response", credScope: "project:" + fixtureProject, projectID: otherProject, wantError: "did not verify the requested project UUID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f.mu.Lock()
@@ -102,32 +93,19 @@ func TestAgentScopeVerification(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/v1/auth/me":
 					writeJSON(w, http.StatusOK, map[string]string{
-						"id": tc.userID, "principalKind": "user", "credentialKind": "uat", "credentialScope": tc.credScope,
+						"id": fixtureUser, "principalKind": "user", "credentialKind": "uat", "credentialScope": tc.credScope,
 					})
 				case projectPath:
-					remote := ""
-					if tc.withRemote {
-						remote = "https://example.invalid/repository"
-					}
-					writeJSON(w, http.StatusOK, map[string]any{
-						"id": tc.projectID, "gitRemote": remote,
-						"labels": map[string]string{"scion.dev/workspace-mode": tc.workspace},
-					})
+					writeJSON(w, http.StatusOK, map[string]string{"id": tc.projectID})
 				default:
 					return false
 				}
 				return true
 			}
 			f.mu.Unlock()
-			bound, err := scope(t.Context(), client, fixtureProject, project.binding)
-			if tc.wantError != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
-					t.Fatalf("want error %q, got %v", tc.wantError, err)
-				}
-				return
-			}
-			if err != nil || (bound.validateWorkspace() == nil) != tc.workspaceOK {
-				t.Fatalf("unexpected workspace verification: %v / %v", err, bound.validateWorkspace())
+			err := verifyProjectScope(t.Context(), client, fixtureProject)
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("want error %q, got %v", tc.wantError, err)
 			}
 		})
 	}
