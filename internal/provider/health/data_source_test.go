@@ -235,8 +235,18 @@ func runRead(t *testing.T, ds datasource.DataSource, typeName string, replies []
 			t.Fatalf("attribute %s is missing or configurable", name)
 		}
 		kind := attribute.GetType().TerraformType(ctx)
-		if !kind.Equal(tftypes.String) && !kind.Equal(tftypes.Bool) {
-			t.Fatalf("attribute %s is not a string or boolean", name)
+		if kind.Equal(tftypes.List{ElementType: tftypes.String}) {
+			list, ok := value.([]string)
+			if !ok {
+				t.Fatalf("attribute %s unexpectedly contains a list", name)
+			}
+			elements := make([]tftypes.Value, len(list))
+			for index, element := range list {
+				elements[index] = tftypes.NewValue(tftypes.String, element)
+			}
+			value = elements
+		} else if !kind.Equal(tftypes.String) && !kind.Equal(tftypes.Bool) {
+			t.Fatalf("attribute %s has an unexpected type", name)
 		}
 		fields[name] = tftypes.NewValue(kind, value)
 	}
