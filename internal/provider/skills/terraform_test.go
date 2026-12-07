@@ -152,7 +152,7 @@ func (f terraformFixture) run(wantError string, args ...string) string {
 }
 
 func TestTerraformPublishRequiresExplicitInvocation(t *testing.T) {
-	api := newPublicationFixture(t, "signed")
+	api := newPublicationFixture(t, "local")
 	f := newTerraformFixture(t, api.server)
 	var cli struct {
 		Version string `json:"terraform_version"`

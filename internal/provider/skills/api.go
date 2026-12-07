@@ -16,6 +16,7 @@ import (
 
 type hubClient interface {
 	Do(context.Context, hub.Request, any) (hub.Response, error)
+	PutFile(context.Context, []string, url.Values, []byte) (hub.Response, error)
 	Endpoint() string
 	EndpointFingerprint() string
 }
@@ -105,13 +106,15 @@ func (s scope) valid() bool {
 
 type skill struct {
 	scope
-	ID          string   `json:"id"`
-	Owner       string   `json:"ownerId"`
-	Name        string   `json:"name"`
-	Slug        string   `json:"slug"`
-	Description string   `json:"description,omitempty"`
-	Tags        []string `json:"tags,omitempty"`
-	Status      string   `json:"status"`
+	ID            string   `json:"id"`
+	Owner         string   `json:"ownerId"`
+	Name          string   `json:"name"`
+	Slug          string   `json:"slug"`
+	Description   string   `json:"description,omitempty"`
+	Tags          []string `json:"tags,omitempty"`
+	Status        string   `json:"status"`
+	StorageBucket string   `json:"storageBucket,omitempty"`
+	StoragePath   string   `json:"storagePath,omitempty"`
 }
 
 func skillRoute(id string, tail ...string) []string {

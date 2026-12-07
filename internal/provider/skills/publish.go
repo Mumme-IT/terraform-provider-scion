@@ -5,17 +5,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
-
-	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 )
 
 const (
@@ -102,13 +103,7 @@ type uploadTarget struct {
 	Expires time.Time         `json:"expires"`
 }
 
-// localFileClient sends raw bytes through the endpoint-bound Hub transport.
-// No server-provided URL or headers cross this interface.
-type localFileClient interface {
-	PutFile(context.Context, []string, url.Values, []byte) (hub.Response, error)
-}
-
-func checkTargets(client hubClient, skillID, number string, targets []uploadTarget, payloads map[string][]byte) (map[string]bool, error) {
+func checkTargets(client hubClient, parent skill, number string, targets []uploadTarget, payloads map[string][]byte) (map[string]bool, error) {
 	if len(targets) != len(payloads) {
 		return nil, errors.New("the Hub did not return exactly one upload target per file")
 	}
@@ -118,8 +113,10 @@ func checkTargets(client hubClient, skillID, number string, targets []uploadTarg
 	}
 	local := make(map[string]bool, len(targets))
 	seenURLs := make(map[string]bool, len(targets))
-	for _, target := range targets {
-		parsed, ok := httpsURL(target.URL)
+	storageRoot := skillObjectRoot(parent)
+	var usesHub bool
+	for i, target := range targets {
+		origin, requestPath, ok := uploadOrigin(target.URL)
 		_, expected := payloads[target.Path]
 		_, seen := local[target.Path]
 		if !ok || !expected || seen || seenURLs[target.URL] || target.Method != http.MethodPut || !time.Now().Before(target.Expires) {
@@ -131,25 +128,129 @@ func checkTargets(client hubClient, skillID, number string, targets []uploadTarg
 				return nil, errors.New("the Hub returned an unsupported upload header")
 			}
 		}
-		expectedPath := "/skills/" + skillID + "/files/" + target.Path
-		hubPath := parsed.Path == "/api/v1"+expectedPath || parsed.Path == base.Path+expectedPath
-		if hubPath {
-			if !strings.EqualFold(parsed.Host, base.Host) ||
-				parsed.RawQuery != (url.Values{"version": {number}}).Encode() || len(target.Headers) != 1 {
+		onHub := strings.EqualFold(origin.Hostname(), base.Hostname()) && httpsPort(origin) == httpsPort(base)
+		if onHub {
+			route := "/skills/" + parent.ID + "/files/" + target.Path
+			if len(target.Headers) != 1 || !localUploadURL(target.URL, requestPath, base.Path, route, number) {
 				return nil, errors.New("the Hub upload target does not identify the expected draft file")
 			}
-			if _, ok := client.(localFileClient); !ok {
-				return nil, errors.New("this provider build does not support raw Hub uploads")
-			}
-			local[target.Path] = true
-		} else {
-			if parsed.RawQuery == "" {
-				return nil, errors.New("the storage upload target is not a signed HTTPS URL")
-			}
-			local[target.Path] = false
+		} else if !validStorageTarget(target, storageRoot, number) {
+			return nil, errors.New("the storage upload target does not identify the expected signed draft file")
 		}
+		if i > 0 && onHub != usesHub {
+			return nil, errors.New("the Hub returned a mix of local and signed upload targets")
+		}
+		usesHub, local[target.Path] = onHub, onHub
 	}
 	return local, nil
+}
+
+func uploadOrigin(raw string) (*url.URL, string, bool) {
+	address, https := strings.CutPrefix(raw, "https://")
+	authority, rest, hasPath := strings.Cut(address, "/")
+	if !https || !hasPath {
+		return nil, "", false
+	}
+	origin, valid := httpsURL("https://" + authority)
+	if !valid || origin.ForceQuery || origin.RawQuery != "" {
+		return nil, "", false
+	}
+	return origin, "/" + rest, true
+}
+
+func httpsPort(u *url.URL) string {
+	if u.Port() == "" {
+		return "443"
+	}
+	return u.Port()
+}
+
+func localUploadURL(raw, requestPath, basePath, route, number string) bool {
+	query := "version=" + url.QueryEscape(number)
+	// The pinned Hub interpolates the file path literally, then appends the
+	// version. A match here verifies the receipt; we never request this URL.
+	literal := "/api/v1" + route
+	separator := "?"
+	if strings.Contains(literal, "?") {
+		separator = "&"
+	}
+	if requestPath == literal+separator+query {
+		return true
+	}
+	target, ok := httpsURL(raw)
+	return ok && target.RawQuery == query &&
+		(pathMatches(target, literal) || pathMatches(target, basePath+route))
+}
+
+func pathMatches(target *url.URL, expected string) bool {
+	return target.Path == expected && !strings.Contains(strings.ToLower(target.EscapedPath()), "%2f")
+}
+
+var storageBucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$`)
+
+func skillObjectRoot(parent skill) string {
+	// The pinned Hub stores a skill under its scope and slug, not its UUID.
+	// The item's verified UUID ties these storage fields to the requested skill.
+	scopePath := "skills/global/" + parent.Slug
+	switch parent.Kind {
+	case "project":
+		scopePath = "skills/groves/" + parent.scope.ID + "/" + parent.Slug
+	case "user":
+		scopePath = "skills/users/" + parent.scope.ID + "/" + parent.Slug
+	}
+	remainder := parent.StoragePath
+	if tail, namespaced := strings.CutPrefix(remainder, "hubs/"); namespaced {
+		namespace, suffix, ok := strings.Cut(tail, "/")
+		if !ok || !validFilePath(namespace) {
+			return ""
+		}
+		remainder = suffix
+	}
+	if remainder != scopePath || !storageBucketName.MatchString(parent.StorageBucket) {
+		return ""
+	}
+	return "/" + parent.StorageBucket + "/" + parent.StoragePath
+}
+
+func validStorageTarget(target uploadTarget, root, number string) bool {
+	parsed, ok := httpsURL(target.URL)
+	// Skill uploads use GCS V4 path-style URLs with only the host signed.
+	// An unrecognized destination must not receive the file.
+	if root == "" || !ok || !strings.EqualFold(parsed.Hostname(), "storage.googleapis.com") ||
+		httpsPort(parsed) != "443" || len(target.Headers) != 0 {
+		return false
+	}
+	// The signer escapes each component with QueryEscape, but uses %20 for spaces.
+	components := strings.Split(root+"/"+number+"/"+target.Path, "/")
+	for i, component := range components {
+		components[i] = strings.ReplaceAll(url.QueryEscape(component), "+", "%20")
+	}
+	return parsed.EscapedPath() == strings.Join(components, "/") && validStorageQuery(parsed.RawQuery)
+}
+
+func validStorageQuery(raw string) bool {
+	query, err := url.ParseQuery(raw)
+	if err != nil || len(query) != 6 || query.Get("X-Goog-Algorithm") != "GOOG4-RSA-SHA256" ||
+		query.Get("X-Goog-SignedHeaders") != "host" {
+		return false
+	}
+	for _, key := range []string{
+		"X-Goog-Algorithm", "X-Goog-Credential", "X-Goog-Date", "X-Goog-Expires", "X-Goog-Signature", "X-Goog-SignedHeaders",
+	} {
+		if len(query[key]) != 1 || query.Get(key) == "" {
+			return false
+		}
+	}
+	signedAt, dateErr := time.Parse("20060102T150405Z", query.Get("X-Goog-Date"))
+	seconds, expiresErr := strconv.Atoi(query.Get("X-Goog-Expires"))
+	if dateErr != nil || expiresErr != nil || seconds < 1 || seconds > 604800 ||
+		!time.Now().Before(signedAt.Add(time.Duration(seconds)*time.Second)) {
+		return false
+	}
+	account, scope, ok := strings.Cut(query.Get("X-Goog-Credential"), "/")
+	signature, err := hex.DecodeString(query.Get("X-Goog-Signature"))
+	return ok && account != "" && scope == signedAt.Format("20060102")+"/auto/storage/goog4_request" &&
+		err == nil && len(signature) > 0
 }
 
 func signedHTTPClient(transport http.RoundTripper) *http.Client {
@@ -170,7 +271,7 @@ func signedHTTPClient(transport http.RoundTripper) *http.Client {
 	}
 }
 
-func putSigned(ctx context.Context, client *http.Client, target string, headers map[string]string, data []byte) error {
+func putSigned(ctx context.Context, client *http.Client, target string, data []byte) error {
 	// Pass a reader that does not let the transport reconstruct the body.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, io.NopCloser(bytes.NewReader(data)))
 	if err != nil {
@@ -179,9 +280,6 @@ func putSigned(ctx context.Context, client *http.Client, target string, headers 
 	req.ContentLength = int64(len(data))
 	if len(data) == 0 {
 		req.Body = http.NoBody
-	}
-	if len(headers) != 0 {
-		req.Header.Set("Content-Type", "application/octet-stream")
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -243,7 +341,7 @@ func publishRevision(ctx context.Context, client hubClient, signed *http.Client,
 	if err != nil {
 		return err
 	}
-	local, err := checkTargets(client, skillID, number, targets, payloads)
+	local, err := checkTargets(client, parent, number, targets, payloads)
 	if err != nil {
 		return fmt.Errorf("%w; the draft may remain", err)
 	}
@@ -256,11 +354,11 @@ func publishRevision(ctx context.Context, client hubClient, signed *http.Client,
 		}
 		if local[target.Path] {
 			route := append(skillRoute(skillID, "files"), strings.Split(target.Path, "/")...)
-			response, uploadErr := client.(localFileClient).PutFile(ctx, route, url.Values{"version": {number}}, payloads[target.Path])
+			response, uploadErr := client.PutFile(ctx, route, url.Values{"version": {number}}, payloads[target.Path])
 			if uploadErr != nil || response.StatusCode != http.StatusOK {
 				return fmt.Errorf("Hub upload %d did not return success; the draft may remain", i+1)
 			}
-		} else if err := putSigned(ctx, signed, target.URL, target.Headers, payloads[target.Path]); err != nil {
+		} else if err := putSigned(ctx, signed, target.URL, payloads[target.Path]); err != nil {
 			return fmt.Errorf("upload %d: %w; the draft may remain", i+1, err)
 		}
 	}
