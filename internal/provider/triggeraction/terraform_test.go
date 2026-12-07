@@ -99,6 +99,7 @@ action "scion_trigger_resume" "fixture" {
 		cmd.Dir = dir
 		cmd.Env = []string{
 			"PATH=" + os.Getenv("PATH"),
+			"GOMAXPROCS=" + os.Getenv("GOMAXPROCS"),
 			"HOME=" + dir,
 			"TF_CLI_CONFIG_FILE=" + filepath.Join(dir, "terraform.rc"),
 			"TF_IN_AUTOMATION=1",

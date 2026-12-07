@@ -259,11 +259,11 @@ func (f *fixture) change(update func()) {
 	update()
 }
 
-func (f *fixture) assertWrites(want string) {
-	f.t.Helper()
+func (f *fixture) assertWrites(t *testing.T, want string) {
+	t.Helper()
 	f.change(func() {
 		if got := strings.Join(f.writes, ","); got != want {
-			f.t.Fatalf("writes = %q, want %q", got, want)
+			t.Fatalf("writes = %q, want %q", got, want)
 		}
 	})
 }
@@ -275,7 +275,7 @@ func TestTerraformScheduleContract(t *testing.T) {
 	}
 	f, server, _ := newFixture(t)
 	dir := t.TempDir()
-	put := func(name, contents string) {
+	put := func(t *testing.T, name, contents string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600); err != nil {
 			t.Fatal(err)
@@ -288,12 +288,12 @@ func TestTerraformScheduleContract(t *testing.T) {
 	if err := os.Symlink(providerBinary, filepath.Join(dir, "terraform-provider-scion")); err != nil {
 		t.Fatal(err)
 	}
-	put("terraform.rc", fmt.Sprintf(`provider_installation {
+	put(t, "terraform.rc", fmt.Sprintf(`provider_installation {
   dev_overrides { "local/scion" = %q }
 }`, dir))
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 	endpoint := server.URL + "/prefix/api/v1"
-	run := func(expectError string, args ...string) string {
+	run := func(t *testing.T, expectError string, args ...string) string {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), terraform, args...)
 		cmd.Dir = dir
@@ -321,7 +321,7 @@ terraform {
 }
 `
 	configure := func(cron, zone, data string) {
-		put("main.tf", header+fmt.Sprintf(`
+		put(t, "main.tf", header+fmt.Sprintf(`
 resource "scion_schedule" "job" {
   project_id = %q
   name = "fixture"
@@ -333,33 +333,33 @@ resource "scion_schedule" "job" {
 `, projectID, cron, zone)+data)
 	}
 	configure("19 * * * *", `time_zone = "Europe/Berlin"`, "")
-	run("", "validate", "-no-color")
-	run("", "plan", "-no-color")
-	f.assertWrites("")
+	run(t, "", "validate", "-no-color")
+	run(t, "", "plan", "-no-color")
+	f.assertWrites(t, "")
 
 	f.change(func() { f.fault = "lost-create" })
-	if out := run("Candidate import ID(s)", "apply", "-no-color", "-auto-approve"); !strings.Contains(out, projectID+"/"+scheduleID) {
+	if out := run(t, "Candidate import ID(s)", "apply", "-no-color", "-auto-approve"); !strings.Contains(out, projectID+"/"+scheduleID) {
 		t.Fatal("uncertain POST did not report the candidate import ID")
 	}
-	f.assertWrites("POST")
-	run("Invalid schedule import ID", "import", "-no-color", "scion_schedule.job", scheduleID)
+	f.assertWrites(t, "POST")
+	run(t, "Invalid schedule import ID", "import", "-no-color", "scion_schedule.job", scheduleID)
 	f.change(func() { f.fault = "wrong-project" })
-	run("did not identify a schedule in the requested scope", "import", "-no-color", "scion_schedule.job", projectID+"/"+scheduleID)
+	run(t, "did not identify a schedule in the requested scope", "import", "-no-color", "scion_schedule.job", projectID+"/"+scheduleID)
 	f.change(func() { f.fault = "" })
-	run("", "import", "-no-color", "scion_schedule.job", projectID+"/"+scheduleID)
-	f.assertWrites("POST")
+	run(t, "", "import", "-no-color", "scion_schedule.job", projectID+"/"+scheduleID)
+	f.assertWrites(t, "POST")
 
 	configure("27 * * * *", "", "")
-	run("", "plan", "-no-color", "-out=update.tfplan")
+	run(t, "", "plan", "-no-color", "-out=update.tfplan")
 	f.change(func() { f.item["name"] = "externally renamed" })
-	run("Schedule definition changed outside Terraform", "apply", "-no-color", "update.tfplan")
-	f.assertWrites("POST")
+	run(t, "Schedule definition changed outside Terraform", "apply", "-no-color", "update.tfplan")
+	f.assertWrites(t, "POST")
 	f.change(func() {
 		f.item["name"] = "fixture"
 		f.item["status"], f.item["statusReason"] = "paused", "target_deleted"
 		f.fault = "lost-patch"
 	})
-	run("", "apply", "-no-color", "-auto-approve")
+	run(t, "", "apply", "-no-color", "-auto-approve")
 	f.change(func() {
 		if len(f.lastBody) != 2 || f.lastBody["cronExpr"] != "27 * * * *" || f.lastBody["timeZone"] != "UTC" ||
 			f.item["status"] != "paused" || f.item["statusReason"] != "target_deleted" {
@@ -367,7 +367,7 @@ resource "scion_schedule" "job" {
 		}
 		f.fault = ""
 	})
-	f.assertWrites("POST,PATCH")
+	f.assertWrites(t, "POST,PATCH")
 	configure("27 * * * *", "", fmt.Sprintf(`
 data "scion_schedule" "one" {
   project_id = %q
@@ -381,52 +381,67 @@ data "scion_schedule_history" "history" {
   schedule_id = %q
 }
 `, projectID, scheduleID, projectID, projectID, scheduleID))
-	run("", "apply", "-no-color", "-auto-approve")
-	state := run("", "show", "-json")
+	run(t, "", "apply", "-no-color", "-auto-approve")
+	state := run(t, "", "show", "-json")
 	if !strings.Contains(state, secondEventID) || !strings.Contains(state, `"status_reason":"target_deleted"`) {
 		t.Fatal("Terraform did not capture paged history and observed pause reason")
 	}
-	run("", "plan", "-no-color", "-detailed-exitcode")
+	run(t, "", "plan", "-no-color", "-detailed-exitcode")
 
 	configure("27 * * * *", "", "")
 	endpoint = server.URL + "/other-prefix/api/v1"
-	run("Hub API base differs", "plan", "-no-color", "-refresh-only")
+	run(t, "Hub API base differs", "plan", "-no-color", "-refresh-only")
 	endpoint = server.URL + "/prefix/api/v1"
 	for _, tc := range []struct{ fault, want string }{
 		{"route", "retaining state"}, {"contradiction", "still visible"}, {"principal", "principal differs"},
 	} {
 		f.change(func() { f.fault = tc.fault })
-		run(tc.want, "plan", "-no-color", "-refresh-only")
-		run("", "state", "show", "-no-color", "scion_schedule.job")
+		run(t, tc.want, "plan", "-no-color", "-refresh-only")
+		run(t, "", "state", "show", "-no-color", "scion_schedule.job")
 	}
 	f.change(func() { f.fault = "lost-delete-retained" })
-	run("retaining state", "destroy", "-no-color", "-auto-approve")
-	run("", "state", "show", "-no-color", "scion_schedule.job")
-	f.assertWrites("POST,PATCH,DELETE")
+	run(t, "retaining state", "destroy", "-no-color", "-auto-approve")
+	run(t, "", "state", "show", "-no-color", "scion_schedule.job")
+	f.assertWrites(t, "POST,PATCH,DELETE")
 	f.change(func() { f.fault = "lost-delete-committed" })
-	run("", "destroy", "-no-color", "-auto-approve")
-	f.assertWrites("POST,PATCH,DELETE,DELETE")
+	run(t, "", "destroy", "-no-color", "-auto-approve")
+	f.assertWrites(t, "POST,PATCH,DELETE,DELETE")
 
 	f.change(func() { f.fault = "create-read" })
-	run("", "apply", "-no-color", "-auto-approve")
-	run("", "state", "show", "-no-color", "scion_schedule.job")
-	f.assertWrites("POST,PATCH,DELETE,DELETE,POST")
+	run(t, "", "apply", "-no-color", "-auto-approve")
+	run(t, "", "state", "show", "-no-color", "scion_schedule.job")
+	f.assertWrites(t, "POST,PATCH,DELETE,DELETE,POST")
 	f.change(func() { f.item, f.fault = nil, "masked" })
-	run("does not have project-wide visibility", "plan", "-no-color", "-refresh-only")
+	run(t, "does not have project-wide visibility", "plan", "-no-color", "-refresh-only")
 	f.change(func() { f.fault = "" })
-	run("", "apply", "-no-color", "-refresh-only", "-auto-approve")
-	if state := run("", "state", "list"); strings.Contains(state, "scion_schedule.job") {
+	run(t, "", "apply", "-no-color", "-refresh-only", "-auto-approve")
+	if state := run(t, "", "state", "list"); strings.Contains(state, "scion_schedule.job") {
 		t.Fatal("confirmed absence did not remove the schedule from state")
 	}
-	f.assertWrites("POST,PATCH,DELETE,DELETE,POST")
+	f.assertWrites(t, "POST,PATCH,DELETE,DELETE,POST")
 
-	f.change(func() {
-		f.item = map[string]any{
-			"id": scheduleID, "projectId": projectID, "name": "external",
-			"cronExpr": "19 * * * *", "status": "paused", "eventType": "message",
+	t.Run("invoke", func(t *testing.T) {
+		var version struct {
+			Terraform string `json:"terraform_version"`
 		}
-	})
-	put("main.tf", header+fmt.Sprintf(`
+		if err := json.Unmarshal([]byte(run(t, "", "version", "-json")), &version); err != nil {
+			t.Fatal(err)
+		}
+		var major, minor int
+		if _, err := fmt.Sscanf(version.Terraform, "%d.%d", &major, &minor); err != nil {
+			t.Fatal(err)
+		}
+		if major == 1 && minor < 14 {
+			t.Skip("Terraform Actions require 1.14 or later")
+		}
+
+		f.change(func() {
+			f.item = map[string]any{
+				"id": scheduleID, "projectId": projectID, "name": "external",
+				"cronExpr": "19 * * * *", "status": "paused", "eventType": "message",
+			}
+		})
+		put(t, "main.tf", header+fmt.Sprintf(`
 action "scion_schedule_run" "manual" {
   config {
     project_id = %q
@@ -434,10 +449,11 @@ action "scion_schedule_run" "manual" {
   }
 }
 `, projectID, scheduleID))
-	run("", "plan", "-no-color", "-invoke=action.scion_schedule_run.manual")
-	f.assertWrites("POST,PATCH,DELETE,DELETE,POST")
-	run("", "apply", "-no-color", "-auto-approve", "-invoke=action.scion_schedule_run.manual")
-	f.assertWrites("POST,PATCH,DELETE,DELETE,POST,run")
+		run(t, "", "plan", "-no-color", "-invoke=action.scion_schedule_run.manual")
+		f.assertWrites(t, "POST,PATCH,DELETE,DELETE,POST")
+		run(t, "", "apply", "-no-color", "-auto-approve", "-invoke=action.scion_schedule_run.manual")
+		f.assertWrites(t, "POST,PATCH,DELETE,DELETE,POST,run")
+	})
 }
 
 func TestExplicitActionsTLS(t *testing.T) {
@@ -474,5 +490,5 @@ func TestExplicitActionsTLS(t *testing.T) {
 	f.change(func() { f.fault = "lost-run" })
 	invoke(NewRunAction, true, "outcome is unknown")
 	invoke(NewResumeAction, false, "paused to active")
-	f.assertWrites("pause,run,run,run,resume")
+	f.assertWrites(t, "pause,run,run,run,resume")
 }
