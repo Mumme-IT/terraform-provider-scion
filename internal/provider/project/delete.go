@@ -24,6 +24,10 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 			fmt.Sprintf("Project %s needs operator verification. Verify the project and any remaining storage independently before changing state. Import the verified UUID again if the project still exists and should be managed.", id))
 		return
 	}
+	binding := r.bindProject(ctx, id, &state.projectBinding, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	if _, err := readProject(ctx, r.client, id); err != nil {
 		resp.Diagnostics.AddError("Cannot confirm Scion project for deletion",
 			fmt.Sprintf("Read project %s: %s. Verify whether the project exists and whether the credential can still read it.", id, err))
@@ -79,6 +83,7 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("recovery_status"), unconfirmedDelete)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("principal_fingerprint"), binding.Principal)...)
 	detail := "The project is still visible, but the cascade outcome is unconfirmed."
 	if _, readErr := readProject(ctx, r.client, id); readErr != nil {
 		detail = fmt.Sprintf("Read-back did not confirm the project or definitive absence: %s.", readErr)

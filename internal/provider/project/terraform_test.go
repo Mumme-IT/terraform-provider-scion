@@ -2,6 +2,7 @@ package project_test
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -27,6 +28,7 @@ const (
 	providerAddress = "registry.terraform.io/mumme-it/scion"
 	fixtureToken    = "project-fixture-token"
 	fixtureID       = "b174ffc0-584f-4d62-a75f-9bea9f66b84a"
+	fixtureUserID   = "12c17c97-a28a-4e31-8ea6-3a929ab83636"
 )
 
 func TestMain(m *testing.M) {
@@ -51,7 +53,7 @@ func (fixtureProvider) Metadata(_ context.Context, _ provider.MetadataRequest, r
 func (fixtureProvider) Schema(context.Context, provider.SchemaRequest, *provider.SchemaResponse) {}
 
 func (fixtureProvider) Configure(_ context.Context, _ provider.ConfigureRequest, resp *provider.ConfigureResponse) {
-	client, err := hub.New(os.Getenv("SCION_PROJECT_TEST_HUB"), fixtureToken)
+	client, err := hub.New(os.Getenv("SCION_PROJECT_TEST_HUB"), os.Getenv("SCION_PROJECT_TEST_TOKEN"))
 	if err != nil {
 		resp.Diagnostics.AddError("Fixture client", err.Error())
 		return
@@ -72,10 +74,6 @@ func (fixtureProvider) DataSources(context.Context) []func() datasource.DataSour
 
 func terraformFixture(t *testing.T, handler http.HandlerFunc) func(bool, ...string) string {
 	t.Helper()
-	terraform, err := exec.LookPath("terraform")
-	if err != nil {
-		t.Skip("Terraform CLI is not on PATH")
-	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+fixtureToken {
 			t.Error("missing fixture Authorization")
@@ -86,6 +84,15 @@ func terraformFixture(t *testing.T, handler http.HandlerFunc) func(bool, ...stri
 		handler(w, r)
 	}))
 	t.Cleanup(server.Close)
+	return terraformRunner(t, func() (string, string) { return server.URL, fixtureToken }, server.Certificate())
+}
+
+func terraformRunner(t *testing.T, connection func() (string, string), roots ...*x509.Certificate) func(bool, ...string) string {
+	t.Helper()
+	terraform, err := exec.LookPath("terraform")
+	if err != nil {
+		t.Skip("Terraform CLI is not on PATH")
+	}
 	dir := t.TempDir()
 	binDir := filepath.Join(dir, "bin")
 	if err := os.Mkdir(binDir, 0o700); err != nil {
@@ -103,11 +110,13 @@ func terraformFixture(t *testing.T, handler http.HandlerFunc) func(bool, ...stri
   direct {}
 }
 `, providerAddress, binDir))
-	root := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
-	writeFixture(t, dir, "root.pem", string(root))
+	var rootPEM []byte
+	for _, root := range roots {
+		rootPEM = append(rootPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw})...)
+	}
+	writeFixture(t, dir, "root.pem", string(rootPEM))
 	env := append(os.Environ(),
 		"SCION_PROJECT_TEST_PLUGIN=1",
-		"SCION_PROJECT_TEST_HUB="+server.URL,
 		"SSL_CERT_FILE="+filepath.Join(dir, "root.pem"),
 		"TF_CLI_CONFIG_FILE="+filepath.Join(dir, "terraform.rc"),
 		"TF_IN_AUTOMATION=1",
@@ -124,7 +133,9 @@ func terraformFixture(t *testing.T, handler http.HandlerFunc) func(bool, ...stri
 			return ""
 		}
 		cmd := exec.CommandContext(t.Context(), terraform, args...)
-		cmd.Dir, cmd.Env = dir, env
+		endpoint, token := connection()
+		cmd.Dir = dir
+		cmd.Env = append(append([]string(nil), env...), "SCION_PROJECT_TEST_HUB="+endpoint, "SCION_PROJECT_TEST_TOKEN="+token)
 		output, err := cmd.CombinedOutput()
 		if (err == nil) != success {
 			t.Fatalf("terraform %s: %v\n%s", strings.Join(args, " "), err, output)
@@ -152,6 +163,10 @@ type projectFixture struct {
 }
 
 func (f *projectFixture) handler(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/auth/me" {
+		fmt.Fprintf(w, `{"id":%q,"principalKind":"user","credentialKind":"interactive","credentialScope":"hub"}`, fixtureUserID)
+		return
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	route := strings.TrimPrefix(r.URL.Path, "/api/v1/")

@@ -66,11 +66,14 @@ func (*projectResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			"owner_id":                  schema.StringAttribute{Computed: true, Description: "Current owner ID. Ownership is not changed by project updates."},
 			"default_runtime_broker_id": schema.StringAttribute{Computed: true, Description: "Current default runtime broker. This resource does not change providers or broker assignments."},
 			"recovery_status":           schema.StringAttribute{Computed: true, Description: "Local recovery guard after an incomplete create or an unconfirmed delete. Verify the project and import it again before attempting deletion."},
+			"hub_fingerprint":           schema.StringAttribute{Computed: true, Description: "Fingerprint of the normalized Hub API base used to identify this project."},
+			"principal_fingerprint":     schema.StringAttribute{Computed: true, Description: "Fingerprint of the managing Hub principal when the Hub self profile can confirm it."},
 		},
 	}
 }
 
 type projectState struct {
+	projectBinding
 	ID                     types.String `tfsdk:"id"`
 	Name                   types.String `tfsdk:"name"`
 	Slug                   types.String `tfsdk:"slug"`
@@ -168,7 +171,7 @@ type validatorValue interface {
 	IsUnknown() bool
 }
 
-func setProjectState(ctx context.Context, state *tfsdk.State, diagnostics *diag.Diagnostics, p projectRecord, recovery types.String) {
+func setProjectState(ctx context.Context, state *tfsdk.State, diagnostics *diag.Diagnostics, p projectRecord, binding projectBinding, recovery types.String) {
 	labels, labelDiagnostics := types.MapValueFrom(ctx, types.StringType, p.customLabels())
 	diagnostics.Append(labelDiagnostics...)
 	gitRemote := optionalString(p.GitRemote)
@@ -177,6 +180,7 @@ func setProjectState(ctx context.Context, state *tfsdk.State, diagnostics *diag.
 		diagnostics.AddWarning("Scion project Git remote omitted", "The Hub returned a Git remote with possible credentials or URL parameters. The provider did not store it.")
 	}
 	diagnostics.Append(state.Set(ctx, projectState{
+		projectBinding:         binding,
 		ID:                     types.StringValue(p.ID),
 		Name:                   types.StringValue(p.Name),
 		Slug:                   types.StringValue(p.Slug),
@@ -208,6 +212,10 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 	id := newProjectID()
+	binding := r.bindProject(ctx, id, nil, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	body := struct {
 		ID     string            `json:"id"`
 		Name   string            `json:"name"`
@@ -247,7 +255,7 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 	if err != nil {
 		recovery = types.StringValue(incompleteCreate)
 	}
-	setProjectState(ctx, &resp.State, &resp.Diagnostics, project, recovery)
+	setProjectState(ctx, &resp.State, &resp.Diagnostics, project, binding, recovery)
 	if err != nil {
 		resp.Diagnostics.AddError("Scion project exists but creation is incomplete",
 			fmt.Sprintf("Project %s was created: %v. Do not retry creation. If Terraform kept a tainted instance, remove only its state entry and import this UUID after verifying it on the Hub.", id, err))
@@ -261,13 +269,17 @@ func (r *projectResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	}
 	id := state.ID.ValueString()
+	binding := r.bindProject(ctx, id, &state.projectBinding, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	project, err := readProject(ctx, r.client, id)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot confirm Scion project",
 			fmt.Sprintf("Read project %s: %s. The Hub can return 404 when project read access is lost. Verify the Hub, credential, and project before changing its state.", id, err))
 		return
 	}
-	setProjectState(ctx, &resp.State, &resp.Diagnostics, project, state.RecoveryStatus)
+	setProjectState(ctx, &resp.State, &resp.Diagnostics, project, binding, state.RecoveryStatus)
 }
 
 func (r *projectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
@@ -278,12 +290,16 @@ func (r *projectResource) ImportState(ctx context.Context, req resource.ImportSt
 	if !requireClient(r.client, &resp.Diagnostics) {
 		return
 	}
+	binding := r.bindProject(ctx, req.ID, nil, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	project, err := readProject(ctx, r.client, req.ID)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot import Scion project", fmt.Sprintf("Read project %s: %s.", req.ID, err))
 		return
 	}
-	setProjectState(ctx, &resp.State, &resp.Diagnostics, project, types.StringNull())
+	setProjectState(ctx, &resp.State, &resp.Diagnostics, project, binding, types.StringNull())
 }
 
 type projectPatch struct {
@@ -309,6 +325,10 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 	id := prior.ID.ValueString()
+	binding := r.bindProject(ctx, id, &prior.projectBinding, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	project, err := readProject(ctx, r.client, id)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot prepare Scion project update", fmt.Sprintf("Read project %s: %s.", id, err))
@@ -356,7 +376,7 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 	if err == nil && !config.IsTemplate.IsNull() && config.IsTemplate.ValueBool() != project.isTemplate() {
 		err = errors.New("the observed template marker differs from the plan; refresh and plan again")
 	}
-	setProjectState(ctx, &resp.State, &resp.Diagnostics, project, prior.RecoveryStatus)
+	setProjectState(ctx, &resp.State, &resp.Diagnostics, project, binding, prior.RecoveryStatus)
 	if err != nil {
 		resp.Diagnostics.AddError("Scion project update incomplete",
 			fmt.Sprintf("Project %s: %s. A successful metadata PATCH remains applied. Refresh and plan again.", id, err))
