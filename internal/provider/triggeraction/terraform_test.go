@@ -2,7 +2,7 @@ package triggeraction
 
 import (
 	"encoding/json"
-	"errors"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"os/exec"
@@ -42,7 +42,6 @@ func TestTerraformInvokesActionsOnlyOnExplicitApply(t *testing.T) {
   }
 }
 `, filepath.ToSlash(mirror)))
-	write("status", "active")
 	write("main.tf", fmt.Sprintf(`
 terraform {
   required_providers {
@@ -74,7 +73,27 @@ action "scion_trigger_resume" "fixture" {
 }
 `, testProjectID, testTriggerID, testProjectID, testTriggerID))
 
-	run := func(dropResponse bool, wantFailure bool, args ...string) string {
+	active := triggerResult("active", "", 3)
+	paused := triggerResult("paused", "", 3)
+	fixture := &scriptedHub{steps: []clientStep{
+		{call: "read", result: active},
+		{call: "pause", result: paused},
+		{call: "read", result: paused},
+		{call: "read", result: paused},
+		{call: "resume", result: active},
+		{call: "read", result: active},
+		// The Hub observes a pause from outside Terraform before the next action.
+		{call: "read", result: paused},
+		{call: "resume", dropResponse: true},
+		{call: "read", result: active},
+	}}
+	server := fixture.serve(t)
+	write("fixture-ca.pem", string(pem.EncodeToMemory(&pem.Block{
+		Type:  "CERTIFICATE",
+		Bytes: server.Certificate().Raw,
+	})))
+
+	run := func(wantFailure bool, args ...string) string {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), terraform, args...)
 		cmd.Dir = dir
@@ -84,10 +103,9 @@ action "scion_trigger_resume" "fixture" {
 			"TF_CLI_CONFIG_FILE=" + filepath.Join(dir, "terraform.rc"),
 			"TF_IN_AUTOMATION=1",
 			"CHECKPOINT_DISABLE=1",
-			"SCION_ACTION_FIXTURE_DIR=" + dir,
-		}
-		if dropResponse {
-			cmd.Env = append(cmd.Env, "SCION_ACTION_FIXTURE_DROP_RESPONSE=1")
+			"SCION_ACTION_FIXTURE_CA=" + filepath.Join(dir, "fixture-ca.pem"),
+			"SCION_ACTION_FIXTURE_URL=" + server.URL,
+			"SCION_ACTION_FIXTURE_TOKEN=" + fixtureToken,
 		}
 		output, err := cmd.CombinedOutput()
 		if (err != nil) != wantFailure {
@@ -99,7 +117,7 @@ action "scion_trigger_resume" "fixture" {
 	var version struct {
 		TerraformVersion string `json:"terraform_version"`
 	}
-	if err := json.Unmarshal([]byte(run(false, false, "version", "-json")), &version); err != nil {
+	if err := json.Unmarshal([]byte(run(false, "version", "-json")), &version); err != nil {
 		t.Fatal(err)
 	}
 	majorText, rest, _ := strings.Cut(version.TerraformVersion, ".")
@@ -114,21 +132,11 @@ action "scion_trigger_resume" "fixture" {
 	}
 	t.Logf("Terraform %s", version.TerraformVersion)
 
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./testdata/provider")
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", binary, "./testdata/provider")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build fixture provider: %v\n%s", err, output)
 	}
 
-	checkCalls := func(want string) {
-		t.Helper()
-		calls, err := os.ReadFile(filepath.Join(dir, "calls"))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
-		if got := strings.Join(strings.Fields(string(calls)), " "); got != want {
-			t.Fatalf("Hub fixture calls %q, want %q", got, want)
-		}
-	}
 	expectOutput := func(text, want string) {
 		t.Helper()
 		if !strings.Contains(strings.Join(strings.Fields(text), " "), want) {
@@ -136,29 +144,21 @@ action "scion_trigger_resume" "fixture" {
 		}
 	}
 
-	run(false, false, "init", "-input=false", "-no-color")
-	run(false, false, "apply", "-input=false", "-no-color", "-auto-approve")
-	run(false, false, "plan", "-input=false", "-no-color", "-invoke=action.scion_trigger_pause.fixture", "-out=pause.plan")
-	checkCalls("")
-	expectOutput(run(false, false, "apply", "-input=false", "-no-color", "pause.plan"), "active to paused")
-	checkCalls("read pause read")
+	run(false, "init", "-input=false", "-no-color")
+	run(false, "apply", "-input=false", "-no-color", "-auto-approve")
+	run(false, "plan", "-input=false", "-no-color", "-invoke=action.scion_trigger_pause.fixture", "-out=pause.plan")
+	fixture.checkCalls(t)
+	expectOutput(run(false, "apply", "-input=false", "-no-color", "pause.plan"), "active to paused")
+	fixture.checkCalls(t, "read", "pause", "read")
 
-	expectOutput(run(false, true, "apply", "-input=false", "-no-color", "-auto-approve", "-invoke=action.scion_trigger_resume.fixture", "-var=confirm=false"), "Trigger resume requires confirmation")
-	checkCalls("read pause read")
-	expectOutput(run(false, false, "apply", "-input=false", "-no-color", "-auto-approve", "-invoke=action.scion_trigger_resume.fixture"), "paused to active")
-	checkCalls("read pause read read resume read")
+	expectOutput(run(true, "apply", "-input=false", "-no-color", "-auto-approve", "-invoke=action.scion_trigger_resume.fixture", "-var=confirm=false"), "Trigger resume requires confirmation")
+	fixture.checkCalls(t, "read", "pause", "read")
+	expectOutput(run(false, "apply", "-input=false", "-no-color", "-auto-approve", "-invoke=action.scion_trigger_resume.fixture"), "paused to active")
+	fixture.checkCalls(t, "read", "pause", "read", "read", "resume", "read")
 
-	write("status", "paused")
-	run(false, false, "apply", "-input=false", "-no-color", "-auto-approve")
-	checkCalls("read pause read read resume read")
-	status, err := os.ReadFile(filepath.Join(dir, "status"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(status) != "paused" {
-		t.Fatalf("ordinary apply changed the externally paused trigger to %q", status)
-	}
+	run(false, "apply", "-input=false", "-no-color", "-auto-approve")
+	fixture.checkCalls(t, "read", "pause", "read", "read", "resume", "read")
 
-	expectOutput(run(true, true, "apply", "-input=false", "-no-color", "-auto-approve", "-invoke=action.scion_trigger_resume.fixture"), "Read-back observed active")
-	checkCalls("read pause read read resume read read resume read")
+	expectOutput(run(true, "apply", "-input=false", "-no-color", "-auto-approve", "-invoke=action.scion_trigger_resume.fixture"), "Read-back observed active")
+	fixture.checkCalls(t, "read", "pause", "read", "read", "resume", "read", "read", "resume", "read")
 }
