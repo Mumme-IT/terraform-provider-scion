@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/health"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/lookups"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/triggeraction"
@@ -16,6 +17,10 @@ import (
 
 func (*scionProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
+		health.NewAdminHealthDataSource,
+		health.NewHubReadinessDataSource,
+		health.NewOIDCDiscoveryDataSource,
+		health.NewPublicSettingsDataSource,
 		lookups.NewProject,
 		lookups.NewProjectGitHub,
 		lookups.NewProjectGitHubTriggerSettings,
