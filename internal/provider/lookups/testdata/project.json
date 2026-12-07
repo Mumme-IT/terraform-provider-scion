@@ -1,0 +1,10 @@
+{
+  "id": "b08e1f02-7a95-45d0-81d0-8347a6696601",
+  "name": "Review",
+  "slug": "review",
+  "gitRemote": "https://github.com/acme/review",
+  "githubInstallationId": 7654321,
+  "created": "2026-12-07T01:00:00Z",
+  "updated": "2026-12-07T01:00:00Z",
+  "_capabilities": {"actions": ["project.read"]}
+}

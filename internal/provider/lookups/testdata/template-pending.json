@@ -1,0 +1,11 @@
+{
+  "id": "b08e1f02-7a95-45d0-81d0-8347a6696603",
+  "name": "review",
+  "slug": "review",
+  "harness": "opencode",
+  "scope": "project",
+  "scopeId": "b08e1f02-7a95-45d0-81d0-8347a6696601",
+  "status": "pending",
+  "created": "2026-12-07T01:00:00Z",
+  "updated": "2026-12-07T01:00:00Z"
+}

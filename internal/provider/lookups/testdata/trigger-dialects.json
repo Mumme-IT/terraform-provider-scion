@@ -1,0 +1,4 @@
+[
+  {"dialect": "cel", "admitted": true},
+  {"dialect": "system_one", "admitted": false, "reason": "experiment_off"}
+]

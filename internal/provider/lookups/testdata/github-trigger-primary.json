@@ -1,0 +1,18 @@
+{
+  "unmatched_command_reply": false,
+  "unmatched_command_text": "",
+  "readiness": {
+    "ready": true,
+    "missing_events": [],
+    "missing_permissions": [],
+    "app_slug": "example-app",
+    "checked_at": "2026-12-07T04:30:00Z"
+  },
+  "routing": {
+    "primary_project": {"id": "b08e1f02-7a95-45d0-81d0-8347a6696601", "name": "Review"},
+    "is_primary": true,
+    "other_projects": ["Other"],
+    "status": "ok"
+  },
+  "_capabilities": {"actions": []}
+}
