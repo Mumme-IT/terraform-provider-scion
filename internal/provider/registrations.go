@@ -9,12 +9,15 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/health"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/lookups"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/project"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/quota"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/ruleproposal"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/scim"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/serviceaccount"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/trigger"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/triggeraction"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/triggerobservations"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/webhook"
 	"github.com/hashicorp/terraform-plugin-framework/action"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -42,6 +45,17 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		lookups.NewProjectGitHubTriggerSettings,
 		lookups.NewTemplate,
 		preset.NewDataSource,
+		project.NewExportInventoryDataSource,
+		project.NewImportChecklistDataSource,
+		project.NewProjectsDataSource,
+		quota.NewEntitlementDataSource,
+		quota.NewLimitDataSource,
+		quota.NewMetricsSummaryDataSource,
+		quota.NewPricingAliasDataSource,
+		quota.NewPricingCatalogDataSource,
+		quota.NewPricingOverrideDataSource,
+		quota.NewQuotaUsageDataSource,
+		quota.NewUsageDataSource,
 		ruleproposal.NewDetailDataSource,
 		ruleproposal.NewListDataSource,
 		scim.NewConfigDataSource,
@@ -56,6 +70,8 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		triggerobservations.NewTriggerHistoryDataSource,
 		triggerobservations.NewTriggerPresetsDataSource,
 		triggerobservations.NewTriggersDataSource,
+		webhook.NewDataSource,
+		webhook.NewListDataSource,
 	}
 }
 
@@ -63,8 +79,12 @@ func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		broker.NewProjectProviderResource,
 		experiments.NewOverrideResource,
+		project.NewResource,
+		quota.NewEntitlementResource,
+		quota.NewLimitResource,
 		serviceaccount.NewResource,
 		trigger.NewResource,
+		webhook.NewResource,
 	}
 }
 
