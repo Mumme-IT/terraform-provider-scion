@@ -1,4 +1,4 @@
-// Package trigger implements the wire contract for the minimal GitHub trigger
+// Package trigger implements the wire contract for the GitHub and webhook trigger
 // profile of Scion v0.4.0-preview.6 (8333e761f381d4baa0ea8019712aa76ec97ea03d).
 package trigger
 
@@ -76,8 +76,11 @@ func NormalizeDefinition(def Definition) (Definition, error) {
 		}) {
 		return Definition{}, errors.New("description must contain at most 1024 bytes and exclude control or format characters except line breaks and tabs")
 	}
-	if def.Source.Kind != "github" || def.Source.ID != "" {
-		return Definition{}, errors.New("source must be github with an empty definition source ID")
+	switch {
+	case def.Source.Kind == "github" && def.Source.ID == "":
+	case def.Source.Kind == "webhook" && canonicalUUID.MatchString(def.Source.ID):
+	default:
+		return Definition{}, errors.New("use source kind github without an ID, or webhook with a canonical endpoint UUID")
 	}
 	if len(def.Match.Types) == 0 || len(def.Match.Types) > 16 {
 		return Definition{}, errors.New("match.types must contain 1–16 distinct event types")
@@ -114,6 +117,9 @@ func NormalizeDefinition(def Definition) (Definition, error) {
 	if len(rulesJSON) > 16*1024 {
 		return Definition{}, errors.New("encoded match.rules exceeds 16 KiB")
 	}
+	if def.Source.Kind == "webhook" && len(def.Match.Form) != 0 {
+		return Definition{}, errors.New("GitHub preset metadata is not supported on webhook triggers")
+	}
 	form, err := normalizeForm(def.Match.Form)
 	if err != nil {
 		return Definition{}, err
@@ -130,7 +136,7 @@ func NormalizeDefinition(def Definition) (Definition, error) {
 	}
 	def.Actions = slices.Clone(def.Actions)
 	for i, action := range def.Actions {
-		action, err = normalizeAction(action)
+		action, err = normalizeAction(action, def.Source.Kind)
 		if err != nil {
 			return Definition{}, fmt.Errorf("actions[%d]: %w", i, err)
 		}
@@ -149,7 +155,14 @@ func invalidTextRune(r rune) bool {
 	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
 }
 
-func normalizeAction(action Action) (Action, error) {
+func defaultGitHubToken(sourceKind string) string {
+	if sourceKind == "webhook" {
+		return "user_preferred"
+	}
+	return "installation"
+}
+
+func normalizeAction(action Action, sourceKind string) (Action, error) {
 	if action.Type != "dispatch_agent" {
 		return Action{}, errors.New("type must be dispatch_agent")
 	}
@@ -163,7 +176,7 @@ func normalizeAction(action Action) (Action, error) {
 		return Action{}, errors.New("task must be a literal of at most 16 KiB")
 	}
 	if action.GitHubToken == "" {
-		action.GitHubToken = "installation"
+		action.GitHubToken = defaultGitHubToken(sourceKind)
 	}
 	switch action.GitHubToken {
 	case "installation", "user_preferred":

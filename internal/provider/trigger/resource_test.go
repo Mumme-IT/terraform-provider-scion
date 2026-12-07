@@ -17,6 +17,7 @@ import (
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/webhook"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
@@ -64,7 +65,7 @@ func (fixtureProvider) DataSources(context.Context) []func() datasource.DataSour
 }
 
 func (fixtureProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{NewResource}
+	return []func() resource.Resource{NewResource, webhook.NewResource}
 }
 
 type fixtureHub struct {
@@ -396,8 +397,9 @@ func TestTriggerAbsenceRequiresBoundNamespaceAndUser(t *testing.T) {
 }
 
 type terraformFixture struct {
-	t   *testing.T
-	run func(...string) (string, error)
+	t      *testing.T
+	server *httptest.Server
+	run    func(...string) (string, error)
 }
 
 func (fixture terraformFixture) ok(args ...string) string {
@@ -432,7 +434,7 @@ func startTerraformFixture(t *testing.T, handler http.Handler) (terraformFixture
 	server := httptest.NewTLSServer(handler)
 	t.Cleanup(server.Close)
 	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
-	return terraformFixture{t: t, run: func(args ...string) (string, error) {
+	return terraformFixture{t: t, server: server, run: func(args ...string) (string, error) {
 		cmd := exec.CommandContext(t.Context(), tf, append(args, "-no-color")...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(),

@@ -31,12 +31,16 @@ func triggerSchema() schema.Schema {
 	form.Computed = true
 	match.Attributes["form"] = form
 	actions := preset.DispatchActionsAttribute()
+	token := actions.NestedObject.Attributes["github_token"].(schema.StringAttribute)
+	token.Default = nil
+	token.Description = "GitHub credential mode. Defaults to installation for GitHub and user_preferred for webhook."
+	actions.NestedObject.Attributes["github_token"] = token
 	actions.NestedObject.Attributes["stored_agent_role"] = schema.StringAttribute{Computed: true, Description: "Agent role stored by the Hub."}
 	actions.NestedObject.Attributes["agent_role_source"] = schema.StringAttribute{Computed: true, Description: "How the Hub chose the stored agent role."}
 	actions.NestedObject.Attributes["effective_agent_role"] = schema.StringAttribute{Computed: true, Description: "Agent role currently allowed by the Hub."}
 
 	return schema.Schema{
-		Description: "Manages a GitHub trigger with literal dispatch_agent actions. New triggers are active. Status is read-only. Use a single writer: Delete does not use compare-and-swap, and concurrent metadata updates may retain the same revision.",
+		Description: "Manages a GitHub or webhook trigger with literal dispatch_agent actions. New triggers are active. Status is read-only. Use a single writer: Delete does not use compare-and-swap, and concurrent metadata updates may retain the same revision.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": schema.StringAttribute{
 				Required: true, Description: "Canonical UUID of the target project.",
@@ -46,8 +50,11 @@ func triggerSchema() schema.Schema {
 			"name":        schema.StringAttribute{Required: true},
 			"description": schema.StringAttribute{Optional: true},
 			"source": schema.SingleNestedAttribute{Required: true, Attributes: map[string]schema.Attribute{
-				"kind": schema.StringAttribute{Required: true},
-				"id":   schema.StringAttribute{Optional: true, Description: "Omit or use an empty string for GitHub. This is not a GitHub installation ID."},
+				"kind": schema.StringAttribute{
+					Required: true, Description: "Trigger source kind: github or webhook.",
+					PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				},
+				"id": schema.StringAttribute{Optional: true, Description: "Webhook endpoint UUID for webhook. Omit or use an empty string for GitHub."},
 			}},
 			"match":   match,
 			"subject": preset.SubjectAttribute(),
@@ -86,6 +93,17 @@ func (*triggerResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 		}
 	}
 	sameProject := !req.State.Raw.IsNull() && plan.ProjectID.Equal(before.ProjectID)
+	sourceKind := plan.Source.Attributes()["kind"]
+	if sourceKind != nil && !sourceKind.IsUnknown() && !req.Config.Raw.IsNull() {
+		for i := range plan.Actions.Elements() {
+			tokenPath := path.Root("actions").AtListIndex(i).AtName("github_token")
+			var configured types.String
+			resp.Diagnostics.Append(req.Config.GetAttribute(ctx, tokenPath, &configured)...)
+			if configured.IsNull() {
+				resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, tokenPath, types.StringValue(defaultGitHubToken(text(sourceKind))))...)
+			}
+		}
+	}
 
 	if !plan.Match.IsNull() && !plan.Match.IsUnknown() {
 		if !req.Config.Raw.IsNull() {
@@ -97,7 +115,7 @@ func (*triggerResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 			}
 			if configuredForm.IsNull() {
 				form := types.ObjectNull(plan.Match.AttributeTypes(ctx)["form"].(types.ObjectType).AttrTypes)
-				if sameProject {
+				if sameProject && text(sourceKind) == "github" && text(before.Source.Attributes()["kind"]) == "github" {
 					attrs, previous := plan.Match.Attributes(), before.Match.Attributes()
 					switch {
 					case containsUnknown(attrs["types"]) || containsUnknown(attrs["rules"]):

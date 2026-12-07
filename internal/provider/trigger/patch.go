@@ -17,6 +17,7 @@ type matchPatch struct {
 type updateRequest struct {
 	Name                    *string     `json:"name,omitempty"`
 	Description             *string     `json:"description,omitempty"`
+	Source                  *Source     `json:"source,omitempty"`
 	Match                   *matchPatch `json:"match,omitempty"`
 	Actions                 []Action    `json:"actions,omitempty"`
 	MaxFiresPerMinute       *int        `json:"maxFiresPerMinute,omitempty"`
@@ -41,6 +42,12 @@ func EncodePatch(prior Snapshot, desired Definition) ([]byte, error) {
 		return nil, err
 	}
 	var req updateRequest
+	if before.Source.Kind != after.Source.Kind {
+		return nil, errors.New("changing source kind requires trigger replacement")
+	}
+	if before.Source != after.Source {
+		req.Source = &after.Source
+	}
 	if before.Name != after.Name {
 		req.Name = &after.Name
 	}
@@ -60,7 +67,7 @@ func EncodePatch(prior Snapshot, desired Definition) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if req.Name == nil && req.Description == nil && req.Match == nil && req.Actions == nil &&
+	if req.Name == nil && req.Description == nil && req.Source == nil && req.Match == nil && req.Actions == nil &&
 		req.MaxFiresPerMinute == nil && req.MaxConcurrentDispatches == nil {
 		return nil, nil
 	}
