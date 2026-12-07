@@ -271,7 +271,7 @@ func (f *jiraFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func TestTerraformJiraOnTLS(t *testing.T) {
 	terraform, err := exec.LookPath("terraform")
 	if err != nil {
-		t.Skip("Terraform 1.14 or newer is required for the Jira CLI contract")
+		t.Skip("Terraform is required for the Jira CLI contract")
 	}
 	dir := t.TempDir()
 	f := &jiraFixture{user: testUser, bindings: []record{}, site: record{
@@ -307,7 +307,7 @@ func TestTerraformJiraOnTLS(t *testing.T) {
 	env = append(env, "SCION_O03_FIXTURE_PROVIDER=1", "SCION_O03_FIXTURE_ENDPOINT="+server.URL,
 		"TF_CLI_CONFIG_FILE="+filepath.Join(dir, "terraform.rc"), "SSL_CERT_FILE="+filepath.Join(dir, "ca.pem"),
 		"CHECKPOINT_DISABLE=1", "GOMAXPROCS=2", "TF_VAR_secret="+testSecret, "TF_LOG=TRACE", "TF_LOG_PATH="+filepath.Join(dir, "trace.log"))
-	run := func(expected string, args ...string) {
+	run := func(expected string, args ...string) []byte {
 		t.Helper()
 		optionIndex := 1
 		if args[0] == "state" {
@@ -338,6 +338,30 @@ func TestTerraformJiraOnTLS(t *testing.T) {
 		if !ok {
 			t.Fatalf("terraform %v: expected %q, got %v\n%s", args, expected, err, out)
 		}
+		return out
+	}
+
+	var version struct {
+		Terraform string `json:"terraform_version"`
+	}
+	if err := json.Unmarshal(run("", "version", "-json"), &version); err != nil {
+		t.Fatal(err)
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(version.Terraform, "%d.%d", &major, &minor); err != nil {
+		t.Fatalf("Invalid Terraform version %q: %v", version.Terraform, err)
+	}
+	supportsActions := major > 1 || (major == 1 && minor >= 14)
+	t.Logf("Terraform %s (action contract: %t)", version.Terraform, supportsActions)
+	if supportsActions {
+		put("verify.tf", fmt.Sprintf(`
+action "scion_project_jira_verify" "link" {
+  config { project_id = %q }
+}
+action "scion_jira_service_account_verify" "account" {
+  config { id = %q }
+}
+`, testProject, testASA))
 	}
 
 	config := func(name, access string, version int, includeBindings bool) {
@@ -376,13 +400,7 @@ data "scion_jira_links" "all" {}
 data "scion_project_jira" "link" {
   project_id = %q
 }
-action "scion_project_jira_verify" "link" {
-  config { project_id = %q }
-}
-action "scion_jira_service_account_verify" "account" {
-  config { id = %q }
-}
-`, testSite, name, version, testProject, access, testProject, testProject, testASA)
+`, testSite, name, version, testProject, access, testProject)
 		if includeBindings {
 			hcl += `
 resource "scion_project_jira_binding" "first" {
@@ -424,8 +442,10 @@ resource "scion_project_jira_binding" "second" {
 	config("account-renamed", "read_write", 0, true)
 	mutate(func() { f.uat = true; f.requests = nil })
 	run("requires a previously supplied Scion interactive session", "apply", "-auto-approve")
-	run("requires a previously supplied Scion interactive session", "apply", "-auto-approve", "-invoke=action.scion_project_jira_verify.link")
-	run("requires a previously supplied Scion interactive session", "apply", "-auto-approve", "-invoke=action.scion_jira_service_account_verify.account")
+	if supportsActions {
+		run("requires a previously supplied Scion interactive session", "apply", "-auto-approve", "-invoke=action.scion_project_jira_verify.link")
+		run("requires a previously supplied Scion interactive session", "apply", "-auto-approve", "-invoke=action.scion_jira_service_account_verify.account")
+	}
 	assertRequests(func() bool {
 		read := false
 		for _, req := range f.requests {
@@ -457,10 +477,12 @@ resource "scion_project_jira_binding" "second" {
 		return f.account["name"] == "account-renamed" && f.account["mcp_key_present"] == false && f.access == "read_write" && len(f.bindings) == 2
 	}, "CAS updates must preserve neighboring bindings and the read key")
 
-	run("", "apply", "-auto-approve", "-invoke=action.scion_project_jira_verify.link")
-	run("", "apply", "-auto-approve", "-invoke=action.scion_jira_service_account_verify.account")
-	mutate(func() { f.authFailed = true })
-	run("did not report successful Jira service account verification", "apply", "-auto-approve", "-invoke=action.scion_jira_service_account_verify.account")
+	if supportsActions {
+		run("", "apply", "-auto-approve", "-invoke=action.scion_project_jira_verify.link")
+		run("", "apply", "-auto-approve", "-invoke=action.scion_jira_service_account_verify.account")
+		mutate(func() { f.authFailed = true })
+		run("did not report successful Jira service account verification", "apply", "-auto-approve", "-invoke=action.scion_jira_service_account_verify.account")
+	}
 
 	mutate(func() { f.user = testCloud })
 	run("Jira caller changed", "plan")
