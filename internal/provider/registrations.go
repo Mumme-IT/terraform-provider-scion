@@ -24,11 +24,13 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/projectdirectory"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/projectsettings"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/quota"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/rbac"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/ruleproposal"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/schedule"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/scheduledevent"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/scim"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/serviceaccount"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/skills"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/startsettings"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/systemone"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/trigger"
@@ -115,6 +117,12 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		quota.NewPricingOverrideDataSource,
 		quota.NewQuotaUsageDataSource,
 		quota.NewUsageDataSource,
+		rbac.NewAuthzExplanationDataSource,
+		rbac.NewEffectiveAccessDataSource,
+		rbac.NewEffectivePermissionsDataSource,
+		rbac.NewPermissionsDataSource,
+		rbac.NewRoleBindingsDataSource,
+		rbac.NewRolesDataSource,
 		ruleproposal.NewDetailDataSource,
 		ruleproposal.NewListDataSource,
 		schedule.NewDataSource,
@@ -126,6 +134,16 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		scim.NewSCMProvidersDataSource,
 		scim.NewTokensDataSource,
 		serviceaccount.NewDataSource,
+		skills.NewSkillDataSource,
+		skills.NewSkillDirectory,
+		skills.NewSkillManifest,
+		skills.NewSkillRegistryDataSource,
+		skills.NewSkillResolution,
+		skills.NewSkillVersion,
+		skills.NewSkillVersions,
+		startsettings.NewHubInjectedSkillsDataSource,
+		startsettings.NewInjectedSkillDataSource,
+		startsettings.NewInjectedSkillsDataSource,
 		startsettings.NewPreStartHookDataSource,
 		startsettings.NewPreStartHooksDataSource,
 		systemone.NewAdaptersDataSource,
@@ -176,8 +194,13 @@ func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 		quota.NewLimitResource,
 		quota.NewPricingAliasResource,
 		quota.NewPricingOverrideResource,
+		rbac.NewRoleBindingResource,
+		rbac.NewRoleResource,
 		schedule.NewResource,
 		serviceaccount.NewResource,
+		skills.NewSkillRegistryResource,
+		skills.NewSkillResource,
+		startsettings.NewInjectedSkillResource,
 		systemone.NewInstanceResource,
 		systemone.NewProjectBindingResource,
 		trigger.NewResource,
@@ -216,6 +239,7 @@ func (*scionProvider) Actions(context.Context) []func() action.Action {
 		scim.NewConfigSetAction,
 		scim.NewTokenRevokeAction,
 		serviceaccount.NewVerifyAction,
+		skills.NewSkillVersionPublish,
 		systemone.NewProbeAction,
 		triggeraction.NewPause,
 		triggeraction.NewResume,
