@@ -1,0 +1,24 @@
+package provider
+
+import (
+	"context"
+
+	"github.com/hashicorp/terraform-plugin-framework/action"
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+)
+
+// Register feature constructors here. Configure passes a *hub.Client as
+// ProviderData to data sources, resources, and actions.
+
+func (*scionProvider) DataSources(context.Context) []func() datasource.DataSource {
+	return nil
+}
+
+func (*scionProvider) Resources(context.Context) []func() resource.Resource {
+	return nil
+}
+
+func (*scionProvider) Actions(context.Context) []func() action.Action {
+	return nil
+}
