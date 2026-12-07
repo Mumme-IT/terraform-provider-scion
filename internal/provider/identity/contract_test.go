@@ -138,13 +138,13 @@ output "boundary" {
 }
 
 func TestTerraformOwnSettings(t *testing.T) {
-	var writes int
+	var writes atomic.Int32
 	write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/auth/me":
 			fmt.Fprintf(w, `{"id":%q,"principalKind":"user","credentialKind":"interactive","credentialScope":"hub","preferences":{"theme":"dark"}}`, callerID)
 		case "PATCH /api/v1/users/" + callerID:
-			writes++
+			writes.Add(1)
 			var body map[string]map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil ||
 				len(body) != 1 || len(body["preferences"]) != 1 || body["preferences"]["preselectRecommendedChoices"] != false {
@@ -174,20 +174,20 @@ action "scion_user_settings_set" "mine" {
 `, owner, owner))
 		out, err := run("plan", "-no-color")
 		if owner == otherID {
-			if err == nil || !strings.Contains(out, "does not match") || writes != 0 {
+			if err == nil || !strings.Contains(out, "does not match") || writes.Load() != 0 {
 				t.Fatalf("expected identity mismatch: %v\n%s", err, out)
 			}
 			out, err = run("apply", "-no-color", "-auto-approve", "-invoke=action.scion_user_settings_set.mine")
-			if err == nil || !strings.Contains(out, "does not match") || writes != 0 {
+			if err == nil || !strings.Contains(out, "does not match") || writes.Load() != 0 {
 				t.Fatalf("expected action identity mismatch: %v\n%s", err, out)
 			}
 			continue
 		}
-		if err != nil || !strings.Contains(out, `"dark"`) || writes != 0 {
+		if err != nil || !strings.Contains(out, `"dark"`) || writes.Load() != 0 {
 			t.Fatalf("expected a read without a write: %v\n%s", err, out)
 		}
 		out, err = run("apply", "-no-color", "-auto-approve", "-invoke=action.scion_user_settings_set.mine")
-		if err != nil || writes != 1 {
+		if err != nil || writes.Load() != 1 {
 			t.Fatalf("expected one explicit settings write: %v\n%s", err, out)
 		}
 	}
@@ -495,7 +495,7 @@ func terraformFixture(t *testing.T, handler http.HandlerFunc) (writeConfig func(
 func TestTerraformAccessTokenMetadataAndExplicitRevoke(t *testing.T) {
 	for _, credential := range []string{"interactive", "uat"} {
 		t.Run(credential, func(t *testing.T) {
-			var revokeRequests int
+			var revokeRequests atomic.Int32
 			write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.Path {
 				case "GET /api/v1/auth/me":
@@ -506,7 +506,7 @@ func TestTerraformAccessTokenMetadataAndExplicitRevoke(t *testing.T) {
 					}
 					fmt.Fprintf(w, `{"items":[{"id":%q,"name":"fixture","boundary":{"kind":"hub"},"scopes":["user:read"],"revoked":false,"created":"2026-01-02T03:04:05Z","token":"secret-canary","keyHash":"hash-canary"}]}`, tokenID)
 				case "POST /api/v1/auth/tokens/" + tokenID + "/revoke":
-					revokeRequests++
+					revokeRequests.Add(1)
 					w.WriteHeader(http.StatusNoContent)
 				default:
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -529,16 +529,16 @@ action "scion_access_token_revoke" "one" {
 `, callerID, callerID, tokenID))
 			out, err := run("plan", "-no-color")
 			if credential == "uat" {
-				if err == nil || !strings.Contains(out, "session credential") || revokeRequests != 0 {
+				if err == nil || !strings.Contains(out, "session credential") || revokeRequests.Load() != 0 {
 					t.Fatalf("expected a refusal for the limited credential: %v\n%s", err, out)
 				}
 				return
 			}
-			if err != nil || !strings.Contains(out, tokenID) || strings.Contains(out, "canary") || revokeRequests != 0 {
+			if err != nil || !strings.Contains(out, tokenID) || strings.Contains(out, "canary") || revokeRequests.Load() != 0 {
 				t.Fatalf("expected metadata only and no mutations: %v\n%s", err, out)
 			}
 			out, err = run("apply", "-no-color", "-auto-approve", "-invoke=action.scion_access_token_revoke.one")
-			if err != nil || revokeRequests != 1 {
+			if err != nil || revokeRequests.Load() != 1 {
 				t.Fatalf("expected one explicit revocation: %v\n%s", err, out)
 			}
 		})
