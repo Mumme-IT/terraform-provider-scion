@@ -7,12 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/triggerextensions"
 )
 
 const requestLimit = 64 * 1024
@@ -20,14 +21,15 @@ const requestLimit = 64 * 1024
 // Definition holds configured values only. Match types are a set. Rules and
 // actions are ordered. An empty AgentRole means the author did not set a role.
 type Definition struct {
-	Name                    string   `json:"name"`
-	Description             string   `json:"description,omitempty"`
-	Source                  Source   `json:"source"`
-	Match                   Match    `json:"match"`
-	Actions                 []Action `json:"actions"`
-	Subject                 Subject  `json:"subject"`
-	MaxFiresPerMinute       int      `json:"maxFiresPerMinute,omitempty"`
-	MaxConcurrentDispatches int      `json:"maxConcurrentDispatches,omitempty"`
+	Name                    string                    `json:"name"`
+	Description             string                    `json:"description,omitempty"`
+	Source                  Source                    `json:"source"`
+	Match                   Match                     `json:"match"`
+	Actions                 []Action                  `json:"actions"`
+	Subject                 Subject                   `json:"subject"`
+	Notify                  *triggerextensions.Notify `json:"notify,omitempty"`
+	MaxFiresPerMinute       int                       `json:"maxFiresPerMinute,omitempty"`
+	MaxConcurrentDispatches int                       `json:"maxConcurrentDispatches,omitempty"`
 }
 
 type Source struct {
@@ -47,17 +49,8 @@ type Rule struct {
 	Expr    string `json:"expr"`
 }
 
-type Action struct {
-	Type        string `json:"type"`
-	Template    string `json:"template"`
-	Task        string `json:"task,omitempty"`
-	GitHubToken string `json:"githubToken"`
-	AgentRole   string `json:"agentRole,omitempty"`
-}
-
-type Subject struct {
-	Mode string `json:"mode"`
-}
+type Action = triggerextensions.Action
+type Subject = triggerextensions.Subject
 
 var matchTypePattern = regexp.MustCompile(`^[a-z0-9_]+(\.[a-z0-9_]+)*(\.\*)?$`)
 
@@ -125,28 +118,55 @@ func NormalizeDefinition(def Definition) (Definition, error) {
 		return Definition{}, err
 	}
 	def.Match.Form = form
-	if def.Subject.Mode == "" {
-		def.Subject.Mode = "new"
+	def.Subject, err = def.Subject.Normalized()
+	if err != nil {
+		return Definition{}, err
 	}
-	if def.Subject.Mode != "new" {
-		return Definition{}, errors.New("subject.mode must be new")
+	if def.Subject.Dialect != "cel" {
+		return Definition{}, errors.New("subject.dialect must be cel on this baseline")
 	}
-	if len(def.Actions) == 0 || len(def.Actions) > 8 {
-		return Definition{}, errors.New("actions must contain 1–8 elements")
+	if !utf8.ValidString(def.Subject.Expr) || strings.ContainsFunc(def.Subject.Expr, func(r rune) bool {
+		return r != '\n' && r != '\t' && invalidTextRune(r)
+	}) {
+		return Definition{}, errors.New("subject.expr must not contain control or format characters")
+	}
+	if def.Subject.Expr == "" {
+		// The Hub's readback reports cel even without an expression. A create
+		// must omit the dialect in that case, and so must an expression clear.
+		def.Subject.Dialect = ""
+	}
+	if def.Notify != nil {
+		notify, err := def.Notify.Normalized()
+		if err != nil {
+			return Definition{}, err
+		}
+		def.Notify = &notify
 	}
 	def.Actions = slices.Clone(def.Actions)
 	for i, action := range def.Actions {
-		action, err = normalizeAction(action, def.Source.Kind)
-		if err != nil {
-			return Definition{}, fmt.Errorf("actions[%d]: %w", i, err)
+		if action.Type == triggerextensions.GitHubComment && action.UntrustedVars != nil && len(*action.UntrustedVars) == 0 {
+			// The Hub's comment authoring path drops an empty list before
+			// template validation, treating it as permission to derive opt-ins.
+			return Definition{}, fmt.Errorf("actions[%d]: GitHub comments cannot specify an empty untrusted_vars list", i)
 		}
-		def.Actions[i] = action
+		def.Actions[i] = normalizeAction(action, def.Source.Kind)
+	}
+	if _, err := triggerextensions.EncodeActions(def.Actions); err != nil {
+		return Definition{}, err
+	}
+	if err := triggerextensions.ValidateActionContext(def.Actions, def.Source.Kind, def.Match.Types, def.Subject.Mode); err != nil {
+		return Definition{}, err
 	}
 	if def.MaxFiresPerMinute < 0 || def.MaxFiresPerMinute > 600 {
 		return Definition{}, errors.New("maxFiresPerMinute must be between 0 and 600")
 	}
 	if def.MaxConcurrentDispatches < 0 || def.MaxConcurrentDispatches > 50 {
 		return Definition{}, errors.New("maxConcurrentDispatches must be between 0 and 50")
+	}
+	if def.MaxConcurrentDispatches > 0 && !slices.ContainsFunc(def.Actions, func(action Action) bool {
+		return action.Type == triggerextensions.DispatchAgent
+	}) {
+		return Definition{}, errors.New("maxConcurrentDispatches requires a dispatch_agent action")
 	}
 	return def, nil
 }
@@ -162,45 +182,47 @@ func defaultGitHubToken(sourceKind string) string {
 	return "installation"
 }
 
-func normalizeAction(action Action, sourceKind string) (Action, error) {
-	if action.Type != "dispatch_agent" {
-		return Action{}, errors.New("type must be dispatch_agent")
-	}
-	template := action.Template
-	if strings.TrimSpace(template) == "" || !utf8.ValidString(template) || !filepath.IsLocal(template) ||
-		template == "." || strings.ContainsAny(template, "/\\\x00") || strings.HasPrefix(template, ":") ||
-		strings.Contains(template, "${") {
-		return Action{}, errors.New("template must be a non-empty literal template name or ID")
-	}
-	if len(action.Task) > 16*1024 || !utf8.ValidString(action.Task) || hasPlaceholder(action.Task) {
-		return Action{}, errors.New("task must be a literal of at most 16 KiB")
-	}
-	if action.GitHubToken == "" {
-		action.GitHubToken = defaultGitHubToken(sourceKind)
-	}
-	switch action.GitHubToken {
-	case "installation", "user_preferred":
-	default:
-		return Action{}, errors.New("githubToken must be installation or user_preferred")
-	}
-	if !validRole(action.AgentRole) {
-		return Action{}, errors.New("agentRole must be none, readonly, baseline, full, or omitted")
-	}
-	return action, nil
-}
-
-func hasPlaceholder(task string) bool {
-	for {
-		index := strings.Index(task, "${")
-		if index < 0 {
-			return false
+func normalizeAction(action Action, sourceKind string) Action {
+	switch action.Type {
+	case triggerextensions.DispatchAgent:
+		if action.GitHubToken == "" {
+			action.GitHubToken = defaultGitHubToken(sourceKind)
 		}
-		// The Hub's task parser renders "$${" as literal "${".
-		if index == 0 || task[index-1] != '$' {
-			return true
+	case triggerextensions.Message:
+		action.AgentID = strings.TrimSpace(action.AgentID)
+		action.AgentName = strings.TrimSpace(action.AgentName)
+		if action.Offline == "" {
+			action.Offline = "skip"
 		}
-		task = task[index+2:]
+		if action.Offline == "queue" && action.QueueTTLSeconds == 0 {
+			action.QueueTTLSeconds = 86400
+		}
+	case triggerextensions.GitHubComment:
+		action.Target = strings.TrimSpace(action.Target)
+		if action.Target == "" {
+			action.Target = "event"
+		}
+	case triggerextensions.Exec:
+		action.AgentID = strings.TrimSpace(action.AgentID)
+		action.AgentName = strings.TrimSpace(action.AgentName)
+		action.ContextAttributes = slices.Clone(action.ContextAttributes)
+		slices.Sort(action.ContextAttributes)
+		action.ContextAttributes = slices.Compact(action.ContextAttributes)
 	}
+	if len(action.Labels) == 0 {
+		action.Labels = nil
+	}
+	if len(action.ContextAttributes) == 0 {
+		action.ContextAttributes = nil
+	}
+	if len(action.Command) == 0 {
+		action.Command = nil
+	}
+	if action.UntrustedVars != nil {
+		values := uniqueStrings(*action.UntrustedVars)
+		action.UntrustedVars = &values
+	}
+	return action
 }
 
 func validRole(role string) bool {
@@ -216,45 +238,97 @@ func normalizeForm(raw json.RawMessage) (json.RawMessage, error) {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil, nil
 	}
-	// The Hub stores this object opaquely. T03 covers this preset and version
-	// only. Keep boolean values typed and refuse unknown metadata.
-	var form struct {
-		Preset  string `json:"preset"`
-		Version int    `json:"version"`
-		Fields  struct {
-			Label        string `json:"label"`
-			On           string `json:"on"`
-			IncludeForks *bool  `json:"include_forks"`
-			AllowBots    *bool  `json:"allow_bots"`
-			SubjectMode  string `json:"subject_mode"`
-		} `json:"fields"`
+	if !utf8.Valid(raw) || !json.Valid(raw) || checkDuplicateKeys(json.NewDecoder(bytes.NewReader(raw))) != nil {
+		return nil, errors.New("invalid or ambiguous match.form JSON")
 	}
-	if len(bytes.TrimSpace(raw)) > 16*1024 {
-		return nil, errors.New("match.form exceeds 16 KiB")
+	form, err := triggerextensions.DecodePresetForm(raw)
+	if err != nil {
+		return nil, err
 	}
-	if err := decodeStrict(raw, &form); err != nil {
-		return nil, fmt.Errorf("match.form: %w", err)
-	}
-	if form.Preset != "github.label_added" || form.Version != 1 {
-		return nil, errors.New("match.form must use github.label_added version 1")
-	}
-	fields := form.Fields
-	if fields.Label == "" || len(fields.Label) > 100 || fields.Label != strings.TrimSpace(fields.Label) ||
-		strings.ContainsFunc(fields.Label, invalidTextRune) {
-		return nil, errors.New("match.form.fields.label must be trimmed, contain 1–100 bytes, and exclude control or format characters")
-	}
-	if fields.IncludeForks == nil || fields.AllowBots == nil {
-		return nil, errors.New("match.form.fields must include both boolean fields")
-	}
-	switch fields.On {
-	case "pull_request", "issue", "any":
-	default:
-		return nil, errors.New("match.form.fields.on is unsupported")
-	}
-	if fields.SubjectMode != "new" {
-		return nil, errors.New("match.form.fields.subject_mode must be new")
+	if err := validatePresetFields(form); err != nil {
+		return nil, err
 	}
 	return json.Marshal(form)
+}
+
+func validatePresetFields(form *triggerextensions.PresetForm) error {
+	var keys string
+	switch form.Preset {
+	case "github.command":
+		keys = "allow_bots allowed_associations command include_body include_forks include_review_comments on"
+	case "github.issue_opened":
+		keys = "allow_bots allowed_associations labels_any"
+	case "github.label_added":
+		return validateLabelFields(form.Fields)
+	case "github.pr_opened":
+		keys = "allow_bots allowed_associations base_branches include_drafts include_forks"
+	case "github.pr_updated":
+		keys = "allow_bots allowed_associations base_branches coalesce_window include_drafts include_forks"
+	case "github.review_submitted":
+		keys = "allow_bots allowed_associations include_forks states"
+	default:
+		return errors.New("match.form preset is unsupported on this baseline")
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(form.Fields, &fields); err != nil {
+		return errors.New("invalid match.form.fields")
+	}
+	expected := strings.Fields(keys + " subject_mode")
+	if len(expected) != len(fields) {
+		return errors.New("match.form.fields does not match the baseline preset")
+	}
+	for _, field := range expected {
+		var valid bool
+		switch field {
+		case "allow_bots", "include_body", "include_drafts", "include_forks", "include_review_comments":
+			_, valid = fields[field].(bool)
+		case "allowed_associations", "base_branches", "labels_any", "states":
+			if values, ok := fields[field].([]any); ok {
+				valid = !slices.ContainsFunc(values, func(value any) bool {
+					_, ok := value.(string)
+					return !ok
+				})
+			}
+		case "subject_mode":
+			valid = fields[field] == "new" || fields[field] == "skip" || fields[field] == "reuse"
+		default:
+			_, valid = fields[field].(string)
+		}
+		if !valid {
+			return fmt.Errorf("match.form.fields.%s has an unsupported value", field)
+		}
+	}
+	return nil
+}
+
+func validateLabelFields(raw json.RawMessage) error {
+	// Retain the existing label form checks for previously authored definitions.
+	var form struct {
+		Label        string `json:"label"`
+		On           string `json:"on"`
+		IncludeForks *bool  `json:"include_forks"`
+		AllowBots    *bool  `json:"allow_bots"`
+		SubjectMode  string `json:"subject_mode"`
+	}
+	if err := decodeStrict(raw, &form); err != nil {
+		return fmt.Errorf("match.form.fields: %w", err)
+	}
+	if form.Label == "" || len(form.Label) > 100 || form.Label != strings.TrimSpace(form.Label) ||
+		strings.ContainsFunc(form.Label, invalidTextRune) {
+		return errors.New("match.form.fields.label must be trimmed, contain 1–100 bytes, and exclude control or format characters")
+	}
+	if form.IncludeForks == nil || form.AllowBots == nil {
+		return errors.New("match.form.fields must include both boolean fields")
+	}
+	switch form.On {
+	case "pull_request", "issue", "any":
+	default:
+		return errors.New("match.form.fields.on is unsupported")
+	}
+	if form.SubjectMode != "new" && form.SubjectMode != "skip" && form.SubjectMode != "reuse" {
+		return errors.New("match.form.fields.subject_mode must be new, skip, or reuse")
+	}
+	return nil
 }
 
 func decodeStrict(data []byte, target any) error {

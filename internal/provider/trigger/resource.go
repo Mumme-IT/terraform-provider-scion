@@ -109,8 +109,7 @@ func (r *triggerResource) completeCreate(ctx context.Context, created Snapshot, 
 		resp.Diagnostics.AddError("Created trigger cannot be read", err.Error()+" "+recovery)
 		return
 	}
-	if !sameDefinition(created.Definition, desired) || !sameDefinition(current.Definition, desired) ||
-		created.Revision != current.Revision {
+	if !definitionMatches(created.Definition, desired, true) || !sameWriteBase(created, current) {
 		resp.Diagnostics.AddError("Created trigger does not match the plan", recovery)
 		return
 	}
@@ -245,7 +244,7 @@ func (r *triggerResource) Update(ctx context.Context, req resource.UpdateRequest
 		resp.Diagnostics.AddError("Cannot verify the trigger before update", err.Error())
 		return
 	}
-	if len(body) == 0 && sameDefinition(current.Definition, desired) {
+	if len(body) == 0 && sameWriteBase(prior, current) {
 		saveScope(ctx, resp.Private, &resp.Diagnostics, bound)
 		recordSnapshot(ctx, current, plan, &resp.State, &resp.Diagnostics)
 		return
@@ -283,7 +282,7 @@ func (r *triggerResource) Update(ctx context.Context, req resource.UpdateRequest
 		resp.Diagnostics.AddError("Updated trigger cannot be read", err.Error()+" Refresh and verify the outcome before another apply.")
 		return
 	}
-	if !sameDefinition(patched.Definition, desired) || !sameWriteBase(patched, after) {
+	if !definitionMatches(patched.Definition, desired, true) || !sameWriteBase(patched, after) {
 		resp.Diagnostics.AddError("Trigger update did not confirm the planned definition", "A concurrent change or unexpected response is visible. Refresh and create a new plan.")
 		return
 	}

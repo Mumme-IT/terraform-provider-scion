@@ -6,17 +6,22 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/triggerextensions"
 )
 
 // Snapshot separates a confirmed item's definition from its observations.
 type Snapshot struct {
-	ProjectID    string
-	ID           string
-	Definition   Definition
-	Revision     int64
-	Status       string
-	StatusReason string
-	ActionRoles  []ActionRole
+	ProjectID             string
+	ID                    string
+	Definition            Definition
+	Revision              int64
+	Status                string
+	StatusReason          string
+	ActionRoles           []ActionRole
+	ResolvedActionIDs     []string
+	ResolvedNotifyID      string
+	ObservedUntrustedVars [][]string
 }
 
 // ActionRole records the Hub's stored role, role source, and live effective
@@ -58,12 +63,7 @@ type triggerResponse struct {
 		Expr        json.RawMessage `json:"expr"`
 		RulesBroken bool            `json:"rulesBroken"`
 	} `json:"match"`
-	Subject *struct {
-		Subject
-		Dialect        string `json:"dialect"`
-		Expr           string `json:"expr"`
-		CoalesceWindow string `json:"coalesce_window"`
-	} `json:"subject"`
+	Subject *Subject          `json:"subject"`
 	Actions []json.RawMessage `json:"actions"`
 
 	ID            string          `json:"id"`
@@ -139,58 +139,52 @@ func DecodeResponse(body []byte, etag, projectID, triggerID string) (Snapshot, e
 	if response.Source == nil || response.Source.ID == nil {
 		return Snapshot{}, errors.New("trigger response source.id is missing")
 	}
-	if response.Subject == nil || (response.Subject.Dialect != "" && response.Subject.Dialect != "cel") ||
-		response.Subject.Expr != "" || response.Subject.CoalesceWindow != "" {
-		return Snapshot{}, errors.New("trigger response subject is missing or unsupported")
+	if response.Subject == nil {
+		return Snapshot{}, errors.New("trigger response subject is missing")
 	}
-	if len(response.Notify) != 0 {
-		return Snapshot{}, errors.New("trigger response notify is unsupported")
+	subject, notify, err := triggerextensions.DecodeSettings(body)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	actions, err := triggerextensions.DecodeActions(body)
+	if err != nil {
+		return Snapshot{}, err
 	}
 	def := response.Definition
 	def.Source = Source{Kind: response.Source.Kind, ID: *response.Source.ID}
 	def.Match = response.Match.Match
-	def.Subject = response.Subject.Subject
-	roles := make([]ActionRole, 0, len(response.Actions))
-	for i, raw := range response.Actions {
-		action, role, err := decodeAction(raw)
-		if err != nil {
+	def.Subject, def.Notify = subject, notify
+	roles := make([]ActionRole, 0, len(actions))
+	targets := make([]string, 0, len(actions))
+	optIns := make([][]string, 0, len(actions))
+	for i, action := range actions {
+		if action.Request.Type == triggerextensions.DispatchAgent && action.Request.GitHubToken == "" {
+			return Snapshot{}, fmt.Errorf("trigger response actions[%d]: githubToken is missing", i)
+		}
+		role := ActionRole{Stored: action.StoredAgentRole, Source: action.AgentRoleSource, Effective: action.EffectiveAgentRole}
+		if _, err := role.configured(); err != nil {
 			return Snapshot{}, fmt.Errorf("trigger response actions[%d]: %w", i, err)
 		}
-		def.Actions = append(def.Actions, action)
+		def.Actions = append(def.Actions, action.Request)
 		roles = append(roles, role)
+		targets = append(targets, action.Request.AgentID)
+		var observed []string
+		if action.Request.UntrustedVars != nil {
+			observed = *action.Request.UntrustedVars
+		}
+		optIns = append(optIns, observed)
 	}
-	def, err := NormalizeDefinition(def)
+	def, err = NormalizeDefinition(def)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("trigger response definition: %w", err)
 	}
-	return Snapshot{
+	item := Snapshot{
 		ProjectID: response.ProjectID, ID: response.ID, Definition: def,
 		Revision: *response.Revision, Status: response.Status, StatusReason: response.StatusReason,
-		ActionRoles: roles,
-	}, nil
-}
-
-func decodeAction(raw json.RawMessage) (Action, ActionRole, error) {
-	var response struct {
-		Action
-		Source          string `json:"agentRoleSource"`
-		Effective       string `json:"effectiveAgentRole"`
-		CommandRedacted bool   `json:"commandRedacted"`
+		ActionRoles: roles, ResolvedActionIDs: targets, ObservedUntrustedVars: optIns,
 	}
-	if err := decodeStrict(raw, &response); err != nil {
-		return Action{}, ActionRole{}, err
+	if notify != nil {
+		item.ResolvedNotifyID = notify.AgentID
 	}
-	if response.CommandRedacted {
-		return Action{}, ActionRole{}, errors.New("commandRedacted action is unsupported")
-	}
-	if response.GitHubToken == "" {
-		return Action{}, ActionRole{}, errors.New("action githubToken is missing")
-	}
-	role := ActionRole{Stored: response.AgentRole, Source: response.Source, Effective: response.Effective}
-	configured, err := role.configured()
-	if err != nil {
-		return Action{}, ActionRole{}, err
-	}
-	response.AgentRole = configured
-	return response.Action, role, nil
+	return item, nil
 }

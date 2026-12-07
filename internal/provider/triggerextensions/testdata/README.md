@@ -3,6 +3,9 @@
 These are reduced contract fixtures from Scion baseline
 `8333e761f381d4baa0ea8019712aa76ec97ea03d`. They omit unrelated response
 fields. Agent IDs and names are examples. Tests only read and encode JSON.
+The resource contract tests in `internal/provider/trigger` also exercise
+Terraform against a loopback HTTP fixture. The fixture stores definitions;
+it never runs actions.
 
 - `actions_messages_and_exec.json` and `actions_redacted_exec.json`: see
   `pkg/hub/trigger_actions_p9_test.go`, `TestTriggerActions_PerElementExecRedaction`.
@@ -33,3 +36,13 @@ fields. Agent IDs and names are examples. Tests only read and encode JSON.
   See `pkg/hub/handlers_trigger_presets_test.go`,
   `TestTriggerPresets_MatchFormRoundTripAndPatchClear` and
   `TestTriggerPresets_DetachFormOnlyPatchAndRevisionConflict`, for PATCH semantics.
+
+The resource accepts the six GitHub form IDs represented by the baseline
+default goldens. It preserves typed fields but does not recompile forms or
+turn suggested actions into configuration. Subject expressions use the
+baseline CEL dialect (`pkg/hub/trigger_rules.go`). Omitting `notify` leaves
+an existing policy intact; set `user_notice = false` and omit both target
+selectors to disable delivery (`pkg/hub/handlers_triggers.go`). GitHub comment
+authoring drops explicit empty `untrustedVars` before validation, so the
+provider rejects that input rather than letting it acquire opt-ins
+(`pkg/hub/action_github_comment.go`).

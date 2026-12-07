@@ -36,7 +36,7 @@ func TestCreateWire(t *testing.T) {
 	assertJSON(t, body, readFixture(t, "create.json"))
 }
 
-func TestCreateLiteralTask(t *testing.T) {
+func TestCreateDispatchTemplating(t *testing.T) {
 	raw := readFixture(t, "read.json")
 	prior, err := DecodeResponse(raw, `"3"`, fixtureProject, fixtureTrigger)
 	if err != nil {
@@ -49,8 +49,13 @@ func TestCreateLiteralTask(t *testing.T) {
 		t.Fatalf("escaped literal was not preserved: %s, %v", body, err)
 	}
 	def.Actions[0].Task = "Print ${event.type}."
+	body, err = EncodeCreate(def)
+	if err != nil || !bytes.Contains(body, []byte(def.Actions[0].Task)) {
+		t.Fatalf("task placeholder was not preserved: %s, %v", body, err)
+	}
+	def.Actions[0].Template = "${event.type}"
 	if body, err := EncodeCreate(def); err == nil || body != nil {
-		t.Fatalf("accepted interpolated task: %s", body)
+		t.Fatalf("accepted interpolated template: %s", body)
 	}
 }
 
@@ -111,8 +116,8 @@ func TestReadRejectsUnsupportedDefinition(t *testing.T) {
 		{"corrupt actions", `"actions":`, `"actionsBroken":true,"actions":`},
 		{"unsupported rule dialect", `{"dialect": "cel", "expr":`, `{"dialect": "future", "expr":`},
 		{"unsupported action type", `"actions": [{
-    "type": "dispatch_agent"`, `"actions": [{"type": "exec"`},
-		{"unsupported action field", `"actions": [{`, `"actions": [{"branch":"unrepresented",`},
+    "type": "dispatch_agent"`, `"actions": [{"type": "future"`},
+		{"unsupported action field", `"actions": [{`, `"actions": [{"futureField":"unrepresented",`},
 		{"command is redacted", `"actions": [{`, `"actions": [{"commandRedacted":true,`},
 		{"unrecognized role source", `"agentRoleSource": "installation_default", "effectiveAgentRole": "readonly"
   }],`, `"agentRoleSource": "future", "effectiveAgentRole": "readonly"
@@ -120,7 +125,7 @@ func TestReadRejectsUnsupportedDefinition(t *testing.T) {
 		{"duplicate role field", `"actions": [{`, `"actions": [{"agentRole":"full",`},
 		{"unsupported form version", `"version": 1`, `"version": 2`},
 		{"invalid form boolean", `"allow_bots": false`, `"allow_bots": "false"`},
-		{"unsupported subject", `"subject": {"dialect": "cel", "mode": "new"}`, `"subject": {"mode": "reuse"}`},
+		{"unsupported subject", `"subject": {"dialect": "cel", "mode": "new"}`, `"subject": {"mode": "future"}`},
 		{"unsupported status", `"status": "paused"`, `"status": "future"`},
 		{"unsupported status reason", `"statusReason": "source_deleted"`, `"statusReason": "future"`},
 		{"wrong revision", `"authorizationRevision": 3`, `"authorizationRevision": 4`},

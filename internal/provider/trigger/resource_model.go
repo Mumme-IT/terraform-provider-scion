@@ -21,6 +21,7 @@ type triggerModel struct {
 	Match                   types.Object `tfsdk:"match"`
 	Actions                 types.List   `tfsdk:"actions"`
 	Subject                 types.Object `tfsdk:"subject"`
+	Notify                  types.Object `tfsdk:"notify"`
 	MaxFiresPerMinute       types.Int64  `tfsdk:"max_fires_per_minute"`
 	MaxConcurrentDispatches types.Int64  `tfsdk:"max_concurrent_dispatches"`
 	Status                  types.String `tfsdk:"status"`
@@ -32,7 +33,8 @@ var errUnknownDefinition = errors.New("trigger definition must be known before a
 
 func (model triggerModel) definition() (Definition, error) {
 	if slices.ContainsFunc([]attr.Value{model.Name, model.Description, model.Source, model.Match,
-		model.MaxFiresPerMinute, model.MaxConcurrentDispatches}, containsUnknown) || model.Actions.IsUnknown() {
+		model.MaxFiresPerMinute, model.MaxConcurrentDispatches}, containsUnknown) ||
+		model.Actions.IsUnknown() || hasUnknownSettings(model) {
 		return Definition{}, errUnknownDefinition
 	}
 	source, match := model.Source.Attributes(), model.Match.Attributes()
@@ -65,42 +67,14 @@ func (model triggerModel) definition() (Definition, error) {
 		return Definition{}, err
 	}
 	def.Match.Form = form
-	if !model.Subject.IsNull() && !model.Subject.IsUnknown() {
-		subject := model.Subject.Attributes()
-		for _, field := range []string{"dialect", "expr", "coalesce_window"} {
-			switch {
-			case subject[field].IsUnknown():
-				return Definition{}, errUnknownDefinition
-			case !subject[field].IsNull():
-				return Definition{}, errors.New("only subject.mode is supported")
-			}
-		}
-		def.Subject.Mode = text(subject["mode"])
-		if !subject["mode"].IsNull() && !subject["mode"].IsUnknown() && def.Subject.Mode == "" {
-			return Definition{}, errors.New("omit subject.mode or set it to new")
-		}
-	}
+	def.Subject = subjectFromModel(model.Subject)
+	def.Notify = notifyFromModel(model.Notify)
 	for _, element := range model.Actions.Elements() {
-		if element.IsUnknown() {
-			return Definition{}, errUnknownDefinition
+		action, err := actionFromModel(element.(types.Object))
+		if err != nil {
+			return Definition{}, err
 		}
-		object := element.(types.Object)
-		if object.IsNull() {
-			return Definition{}, errors.New("actions cannot contain null entries")
-		}
-		fields := object.Attributes()
-		for _, key := range []string{"type", "template", "task", "github_token", "agent_role"} {
-			if fields[key].IsUnknown() {
-				return Definition{}, errUnknownDefinition
-			}
-		}
-		if !fields["agent_role"].IsNull() && text(fields["agent_role"]) == "" {
-			return Definition{}, errors.New("omit agent_role to use the Hub default")
-		}
-		def.Actions = append(def.Actions, Action{
-			Type: text(fields["type"]), Template: text(fields["template"]), Task: text(fields["task"]),
-			GitHubToken: text(fields["github_token"]), AgentRole: text(fields["agent_role"]),
-		})
+		def.Actions = append(def.Actions, action)
 	}
 	return NormalizeDefinition(def)
 }
@@ -128,18 +102,34 @@ func encodeModelForm(form types.Object) (json.RawMessage, error) {
 	}
 	fields := make(map[string]any, len(elements))
 	for key, element := range elements {
+		if element.IsNull() {
+			return nil, errors.New("match.form.fields cannot contain null values")
+		}
 		switch value := element.(type) {
 		case types.String:
-			if !value.IsNull() {
-				fields[key] = value.ValueString()
-			}
+			fields[key] = value.ValueString()
 		case types.Bool:
-			if !value.IsNull() {
-				fields[key] = value.ValueBool()
+			fields[key] = value.ValueBool()
+		case types.List, types.Tuple:
+			var values []attr.Value
+			switch valuesOfType := value.(type) {
+			case types.List:
+				values = valuesOfType.Elements()
+			case types.Tuple:
+				values = valuesOfType.Elements()
 			}
+			strings := make([]string, len(values))
+			for i, value := range values {
+				text, ok := value.(types.String)
+				if !ok || text.IsNull() {
+					return nil, errors.New("match.form.fields lists require non-null strings")
+				}
+				strings[i] = text.ValueString()
+			}
+			fields[key] = strings
 		}
 		if _, ok := fields[key]; !ok {
-			return nil, errors.New("match.form.fields requires non-null strings and booleans")
+			return nil, errors.New("match.form.fields requires strings, booleans, or lists of strings")
 		}
 	}
 	raw, err := json.Marshal(struct {
@@ -165,17 +155,23 @@ func (model triggerModel) snapshot() (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	var roles []ActionRole
+	var targets []string
+	var optIns [][]string
 	for _, action := range model.Actions.Elements() {
 		fields := action.(types.Object).Attributes()
 		roles = append(roles, ActionRole{
 			Stored: text(fields["stored_agent_role"]), Source: text(fields["agent_role_source"]),
 			Effective: text(fields["effective_agent_role"]),
 		})
+		targets = append(targets, text(fields["resolved_agent_id"]))
+		optIns = append(optIns, stringsFromModel(fields["observed_untrusted_vars"].(types.List).Elements()))
 	}
 	return Snapshot{
 		ProjectID: model.ProjectID.ValueString(), ID: model.ID.ValueString(), Definition: def,
 		Revision: model.Revision.ValueInt64(), Status: model.Status.ValueString(),
 		StatusReason: model.StatusReason.ValueString(), ActionRoles: roles,
+		ResolvedActionIDs: targets, ResolvedNotifyID: text(model.Notify.Attributes()["resolved_agent_id"]),
+		ObservedUntrustedVars: optIns,
 	}, nil
 }
 
@@ -192,10 +188,12 @@ func modelFromSnapshot(ctx context.Context, snapshot Snapshot, hint triggerModel
 		"kind": types.StringValue(def.Source.Kind),
 		"id":   optionalString(def.Source.ID, hint.Source.Attributes()["id"]),
 	})
-	subject := object(schema["subject"].GetType().(types.ObjectType), map[string]attr.Value{
-		"mode": types.StringValue(def.Subject.Mode), "dialect": types.StringNull(),
-		"expr": types.StringNull(), "coalesce_window": types.StringNull(),
-	})
+	subject := object(schema["subject"].GetType().(types.ObjectType), subjectToModel(def.Subject, hint.Subject.Attributes()))
+	notifyType := schema["notify"].GetType().(types.ObjectType)
+	notify := types.ObjectNull(notifyType.AttrTypes)
+	if def.Notify != nil {
+		notify = object(notifyType, notifyToModel(def.Notify, hint.Notify.Attributes()))
+	}
 	matchType := schema["match"].GetType().(types.ObjectType)
 	typesSet, diags := types.SetValueFrom(ctx, types.StringType, def.Match.Types)
 	diagnostics.Append(diags...)
@@ -230,6 +228,12 @@ func modelFromSnapshot(ctx context.Context, snapshot Snapshot, hint triggerModel
 						fields[key], fieldTypes[key] = types.StringValue(value), types.StringType
 					case bool:
 						fields[key], fieldTypes[key] = types.BoolValue(value), types.BoolType
+					case []any:
+						list := make([]attr.Value, len(value))
+						for i, item := range value {
+							list[i] = types.StringValue(item.(string))
+						}
+						fields[key], fieldTypes[key] = types.ListValueMust(types.StringType, list), types.ListType{ElemType: types.StringType}
 					}
 				}
 				form = object(formType, map[string]attr.Value{
@@ -243,20 +247,18 @@ func modelFromSnapshot(ctx context.Context, snapshot Snapshot, hint triggerModel
 	actionType := schema["actions"].GetType().(types.ListType).ElemType.(types.ObjectType)
 	actions := make([]attr.Value, len(def.Actions))
 	for i, action := range def.Actions {
-		role := snapshot.ActionRoles[i]
-		actions[i] = object(actionType, map[string]attr.Value{
-			"type": types.StringValue(action.Type), "template": types.StringValue(action.Template),
-			"task": types.StringValue(action.Task), "github_token": types.StringValue(action.GitHubToken),
-			"agent_role": optionalString(action.AgentRole, nil), "stored_agent_role": optionalString(role.Stored, nil),
-			"agent_role_source": optionalString(role.Source, nil), "effective_agent_role": optionalString(role.Effective, nil),
-		})
+		var attrs map[string]attr.Value
+		if previous := hint.Actions.Elements(); i < len(previous) {
+			attrs = previous[i].(types.Object).Attributes()
+		}
+		actions[i] = object(actionType, actionToModel(action, snapshot.ActionRoles[i], def.Source.Kind, attrs))
 	}
 	actionList, diags := types.ListValue(actionType, actions)
 	diagnostics.Append(diags...)
 	return triggerModel{
 		ProjectID: types.StringValue(snapshot.ProjectID), ID: types.StringValue(snapshot.ID),
 		Name: types.StringValue(def.Name), Description: optionalString(def.Description, hint.Description),
-		Source: source, Match: match, Actions: actionList, Subject: subject,
+		Source: source, Match: match, Actions: actionList, Subject: subject, Notify: notify,
 		MaxFiresPerMinute:       types.Int64Value(int64(def.MaxFiresPerMinute)),
 		MaxConcurrentDispatches: types.Int64Value(int64(def.MaxConcurrentDispatches)),
 		Status:                  types.StringValue(snapshot.Status), StatusReason: optionalString(snapshot.StatusReason, nil),

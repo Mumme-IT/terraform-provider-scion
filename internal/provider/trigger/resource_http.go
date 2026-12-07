@@ -186,7 +186,9 @@ func sameDefinition(a, b Definition) bool {
 
 func sameWriteBase(a, b Snapshot) bool {
 	return a.Revision == b.Revision && a.Status == b.Status && a.StatusReason == b.StatusReason &&
-		sameDefinition(a.Definition, b.Definition) && slices.EqualFunc(a.ActionRoles, b.ActionRoles,
+		a.ResolvedNotifyID == b.ResolvedNotifyID && slices.Equal(a.ResolvedActionIDs, b.ResolvedActionIDs) &&
+		slices.EqualFunc(a.ObservedUntrustedVars, b.ObservedUntrustedVars, slices.Equal[[]string]) &&
+		definitionMatches(b.Definition, a.Definition, true) && slices.EqualFunc(a.ActionRoles, b.ActionRoles,
 		func(a, b ActionRole) bool { return a.Stored == b.Stored && a.Source == b.Source })
 }
 
@@ -232,7 +234,7 @@ func (api triggerAPI) candidates(ctx context.Context, projectID string, desired 
 			switch {
 			case err != nil, item.Definition.Name != desired.Name:
 				candidates = append(candidates, projectID+"/"+row.ID+" (definition unconfirmed)")
-			case !sameDefinition(item.Definition, desired):
+			case !definitionMatches(item.Definition, desired, true):
 				candidates = append(candidates, projectID+"/"+row.ID+" (definition differs)")
 			default:
 				candidates = append(candidates, projectID+"/"+row.ID+" (definition matches; ownership unconfirmed)")
