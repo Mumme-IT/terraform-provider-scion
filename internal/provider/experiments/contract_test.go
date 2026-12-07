@@ -23,8 +23,12 @@ import (
 const (
 	limitedPath = "/api/v1/experiments"
 	adminPath   = "/api/v1/admin/experiments"
+	authPath    = "/api/v1/auth/me"
 	testName    = "web.agent_edit"
 	testID      = "hub/" + testName
+	testUser    = "00495dc6-7dc1-4b35-a1d9-4ebe53c06abb"
+	testDev     = "be67fbc9-c869-5d43-b15d-c28ca3e8d355"
+	testToken   = "fixture-token"
 )
 
 func TestExperimentDataSourceViews(t *testing.T) {
@@ -82,11 +86,16 @@ func TestExperimentDataSourceViews(t *testing.T) {
 
 func TestOverrideLifecycle(t *testing.T) {
 	client := tlsFixture(t,
+		authGet(),
 		adminGet(adminDocument(5, false, "null")),
 		adminPut(5, "true", http.StatusOK, adminDocument(6, false, "true")),
+		authGet(),
 		adminPut(6, "false", http.StatusOK, adminDocument(7, false, "false")),
+		authGet(),
 		adminGet(adminDocument(7, false, "false")),
+		authGet(),
 		adminGet(adminDocument(8, false, "true")),
+		authGet(),
 		adminPut(8, "null", http.StatusOK, adminDocument(9, false, "null")),
 	)
 	r, blank := configuredResource(t, client)
@@ -95,22 +104,22 @@ func TestOverrideLifecycle(t *testing.T) {
 	create := resource.CreateResponse{State: blank}
 	r.Create(ctx, resource.CreateRequest{Plan: overridePlan(t, blank, true)}, &create)
 	requireNoErrors(t, create.Diagnostics)
-	assertOverride(t, create.State, 6, true, true)
+	assertOverride(t, create.State, client, 6, true, true)
 
 	update := resource.UpdateResponse{State: create.State}
 	r.Update(ctx, resource.UpdateRequest{State: create.State, Plan: overridePlan(t, blank, false)}, &update)
 	requireNoErrors(t, update.Diagnostics)
-	assertOverride(t, update.State, 7, false, false)
+	assertOverride(t, update.State, client, 7, false, false)
 
 	imported := resource.ImportStateResponse{State: blank}
 	r.(resource.ResourceWithImportState).ImportState(ctx, resource.ImportStateRequest{ID: testID}, &imported)
 	requireNoErrors(t, imported.Diagnostics)
-	assertOverride(t, imported.State, 7, false, false)
+	assertOverride(t, imported.State, client, 7, false, false)
 
 	read := resource.ReadResponse{State: imported.State}
 	r.Read(ctx, resource.ReadRequest{State: imported.State}, &read)
 	requireNoErrors(t, read.Diagnostics)
-	assertOverride(t, read.State, 8, true, true)
+	assertOverride(t, read.State, client, 8, true, true)
 
 	deleted := resource.DeleteResponse{State: read.State}
 	r.Delete(ctx, resource.DeleteRequest{State: read.State}, &deleted)
@@ -136,7 +145,7 @@ func TestOverrideCreateGuards(t *testing.T) {
 		}, "Cannot create", "revision_conflict"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			r, blank := configuredResource(t, tlsFixture(t, tt.steps...))
+			r, blank := configuredResource(t, tlsFixture(t, append([]exchange{authGet()}, tt.steps...)...))
 			resp := resource.CreateResponse{State: blank}
 			r.Create(t.Context(), resource.CreateRequest{Plan: overridePlan(t, blank, true)}, &resp)
 			requireError(t, resp.Diagnostics, tt.wantError, tt.wantDetails)
@@ -156,7 +165,7 @@ func TestOverrideImportGuards(t *testing.T) {
 	}{
 		{"wrong scope", testName, nil, "Invalid experiment override import ID"},
 		{"encoded name", "hub/web%2Eagent_edit", nil, "Invalid experiment override import ID"},
-		{"effective default only", testID, []exchange{adminGet(adminDocument(7, false, "null"))}, "No experiment override to import"},
+		{"effective default only", testID, []exchange{authGet(), adminGet(adminDocument(7, false, "null"))}, "No experiment override to import"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r, blank := configuredResource(t, tlsFixture(t, tt.steps...))
@@ -187,8 +196,9 @@ func TestOverrideRefreshRequiresConfirmedAbsence(t *testing.T) {
 		{"unavailable", exchange{http.MethodGet, adminPath, "", http.StatusServiceUnavailable, serverError("settings_unavailable")}, "503"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			r, blank := configuredResource(t, tlsFixture(t, tt.reply))
-			prior := overrideState(t, blank, 7)
+			client := tlsFixture(t, authGet(), tt.reply)
+			r, blank := configuredResource(t, client)
+			prior := overrideState(t, blank, client, 7)
 			resp := resource.ReadResponse{State: prior}
 			r.Read(t.Context(), resource.ReadRequest{State: prior}, &resp)
 			if tt.wantError == "" {
@@ -220,8 +230,9 @@ func TestOverrideWriteFailurePreservesPriorState(t *testing.T) {
 		{"reset reply still has override", true, adminPut(7, "null", http.StatusOK, adminDocument(8, false, "false")), "did not confirm"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			r, blank := configuredResource(t, tlsFixture(t, tt.reply))
-			prior := overrideState(t, blank, 7)
+			client := tlsFixture(t, authGet(), tt.reply)
+			r, blank := configuredResource(t, client)
+			prior := overrideState(t, blank, client, 7)
 			ctx := t.Context()
 			got := prior
 			var diagnostics diag.Diagnostics
@@ -301,6 +312,56 @@ func TestParallelOverridesShareARevision(t *testing.T) {
 	}
 }
 
+func TestOverrideRequiresProofOfPrincipal(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		reply string
+	}{
+		{"missing identity", `{}`},
+		{"invalid ID", authDocument("dev", "dev", "hub", "dev-user")},
+		{"project UAT", authDocument("user", "uat", "project:"+testUser, testUser)},
+		{"agent", authDocument("agent", "agent_jwt", "project:"+testUser, testUser)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			step := exchange{http.MethodGet, authPath, "", http.StatusOK, tt.reply}
+			r, blank := configuredResource(t, tlsFixture(t, step, step))
+			create := resource.CreateResponse{State: blank}
+			r.Create(t.Context(), resource.CreateRequest{Plan: overridePlan(t, blank, true)}, &create)
+			requireError(t, create.Diagnostics, "did not identify", "fixture-request")
+			imported := resource.ImportStateResponse{State: blank}
+			r.(resource.ResourceWithImportState).ImportState(t.Context(), resource.ImportStateRequest{ID: testID}, &imported)
+			requireError(t, imported.Diagnostics, "did not identify", "fixture-request")
+		})
+	}
+
+	t.Run("Hub refuses self identification", func(t *testing.T) {
+		client := tlsFixture(t, exchange{http.MethodGet, authPath, "", http.StatusForbidden, serverError("forbidden")})
+		r, blank := configuredResource(t, client)
+		prior := overrideState(t, blank, client, 7)
+		resp := resource.ReadResponse{State: prior}
+		r.Read(t.Context(), resource.ReadRequest{State: prior}, &resp)
+		requireError(t, resp.Diagnostics, "Cannot verify", "403", "fixture-request")
+		if !resp.State.Raw.Equal(prior.Raw) {
+			t.Fatal("failed self identification changed prior state")
+		}
+	})
+
+	t.Run("development principal", func(t *testing.T) {
+		step := exchange{http.MethodGet, authPath, "", http.StatusOK, authDocument("dev", "dev", "hub", testDev)}
+		r, blank := configuredResource(t, tlsFixture(t, step, adminGet(adminDocument(7, false, "false")),
+			step, adminPut(7, "null", http.StatusOK, adminDocument(8, false, "null"))))
+		imported := resource.ImportStateResponse{State: blank}
+		r.(resource.ResourceWithImportState).ImportState(t.Context(), resource.ImportStateRequest{ID: testID}, &imported)
+		requireNoErrors(t, imported.Diagnostics)
+		deleted := resource.DeleteResponse{State: imported.State}
+		r.Delete(t.Context(), resource.DeleteRequest{State: imported.State}, &deleted)
+		requireNoErrors(t, deleted.Diagnostics)
+		if !deleted.State.Raw.IsNull() {
+			t.Fatal("confirmed reset kept resource state")
+		}
+	})
+}
+
 func experimentDocument(revision int64, malformed, target, peer bool) string {
 	return fmt.Sprintf(`{
 		"revision":%d,"malformed":%t,"experiments":[
@@ -329,7 +390,7 @@ func tlsFixture(t *testing.T, steps ...exchange) *hub.Client {
 		}
 		step := steps[0]
 		steps = steps[1:]
-		if r.Method != step.method || r.URL.RequestURI() != step.path || r.Header.Get("Authorization") != "Bearer fixture-token" {
+		if r.Method != step.method || r.URL.RequestURI() != step.path || r.Header.Get("Authorization") != "Bearer "+testToken {
 			t.Errorf("request = %s %s (with authorization %t); want %s %s with fixture bearer",
 				r.Method, r.URL, r.Header.Get("Authorization") != "", step.method, step.path)
 		}
@@ -364,7 +425,7 @@ func tlsClient(t *testing.T, handler http.HandlerFunc) *hub.Client {
 	t.Cleanup(server.Close)
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
-	client, err := hub.NewWithRootCAs(server.URL, "fixture-token", roots)
+	client, err := hub.NewWithRootCAs(server.URL, testToken, roots)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,6 +443,15 @@ func sameJSON(got, want string) bool {
 
 func adminGet(reply string) exchange {
 	return exchange{http.MethodGet, adminPath, "", http.StatusOK, reply}
+}
+
+func authGet() exchange {
+	return exchange{http.MethodGet, authPath, "", http.StatusOK, authDocument("user", "uat", "hub", testUser)}
+}
+
+func authDocument(principal, credential, scope, id string) string {
+	return fmt.Sprintf(`{"id":%q,"principalKind":%q,"credentialKind":%q,"credentialScope":%q,"role":"member"}`,
+		id, principal, credential, scope)
 }
 
 func adminPut(revision int64, override string, status int, reply string) exchange {
@@ -451,31 +521,41 @@ func overridePlan(t *testing.T, blank tfsdk.State, value bool) tfsdk.Plan {
 	t.Helper()
 	plan := tfsdk.Plan{Schema: blank.Schema}
 	requireNoErrors(t, plan.Set(t.Context(), overrideModel{
-		ID: types.StringUnknown(), Name: types.StringValue(testName), Override: types.BoolValue(value),
+		overrideBinding: overrideBinding{HubFingerprint: types.StringUnknown(), PrincipalFingerprint: types.StringUnknown()},
+		ID:              types.StringUnknown(), Name: types.StringValue(testName), Override: types.BoolValue(value),
 		Default: types.BoolUnknown(), Enabled: types.BoolUnknown(), Revision: types.Int64Unknown(),
 	}))
 	return plan
 }
 
-func overrideState(t *testing.T, blank tfsdk.State, revision int64) tfsdk.State {
+func overrideState(t *testing.T, blank tfsdk.State, client *hub.Client, revision int64) tfsdk.State {
 	t.Helper()
 	requireNoErrors(t, blank.Set(t.Context(), overrideModel{
-		ID: types.StringValue(testID), Name: types.StringValue(testName), Override: types.BoolValue(false),
+		overrideBinding: fixtureBinding(client),
+		ID:              types.StringValue(testID), Name: types.StringValue(testName), Override: types.BoolValue(false),
 		Default: types.BoolValue(true), Enabled: types.BoolValue(false), Revision: types.Int64Value(revision),
 	}))
 	return blank
 }
 
-func assertOverride(t *testing.T, state tfsdk.State, revision int64, override, enabled bool) {
+func assertOverride(t *testing.T, state tfsdk.State, client *hub.Client, revision int64, override, enabled bool) {
 	t.Helper()
 	var got overrideModel
 	requireNoErrors(t, state.Get(t.Context(), &got))
 	want := overrideModel{
-		ID: types.StringValue(testID), Name: types.StringValue(testName), Override: types.BoolValue(override),
+		overrideBinding: fixtureBinding(client),
+		ID:              types.StringValue(testID), Name: types.StringValue(testName), Override: types.BoolValue(override),
 		Default: types.BoolValue(true), Enabled: types.BoolValue(enabled), Revision: types.Int64Value(revision),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("override = %#v; want %#v", got, want)
+	}
+}
+
+func fixtureBinding(client *hub.Client) overrideBinding {
+	return overrideBinding{
+		HubFingerprint:       types.StringValue(client.EndpointFingerprint()),
+		PrincipalFingerprint: types.StringValue("09923957e225cc5baeef8ba33a39aeb93b3d767a134b6a38e479374a935f262e"),
 	}
 }
 

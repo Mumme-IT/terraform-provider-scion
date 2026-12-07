@@ -31,6 +31,7 @@ var (
 )
 
 type overrideModel struct {
+	overrideBinding
 	ID       types.String `tfsdk:"id"`
 	Name     types.String `tfsdk:"name"`
 	Override types.Bool   `tfsdk:"override"`
@@ -45,9 +46,19 @@ func (*overrideResource) Metadata(_ context.Context, req resource.MetadataReques
 
 func (*overrideResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages one explicit Hub experiment override. Destroy restores that name's default. All overrides share an admin section revision, so concurrent writes can require a new plan.",
+		Description: "Manages one explicit Hub experiment override. State is bound to the Hub endpoint and authenticated principal. Destroy restores that name's default. All overrides share an admin section revision, so concurrent writes can require a new plan.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{Computed: true, Description: "Override identity in the form hub/name."},
+			"hub_fingerprint": schema.StringAttribute{
+				Computed:      true,
+				Description:   "Fingerprint of the normalized Hub API endpoint.",
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			"principal_fingerprint": schema.StringAttribute{
+				Computed:      true,
+				Description:   "Fingerprint of the authenticated Hub principal, independent of the bearer token.",
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
 			"name": schema.StringAttribute{
 				Required:      true,
 				Description:   "Registered experiment name.",
@@ -84,6 +95,11 @@ func (r *overrideResource) Create(ctx context.Context, req resource.CreateReques
 		resp.Diagnostics.AddError("Invalid experiment override", err.Error())
 		return
 	}
+	binding, err := resolveBinding(ctx, r.client, nil)
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot verify experiment override scope", err.Error())
+		return
+	}
 	name := plan.Name.ValueString()
 	snapshot, entry, err := r.readRegistered(ctx, name)
 	if err != nil {
@@ -99,7 +115,7 @@ func (r *overrideResource) Create(ctx context.Context, req resource.CreateReques
 		resp.Diagnostics.AddError("Cannot create experiment override", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, snapshot.overrideState(name))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, snapshot.overrideState(name, binding))...)
 }
 
 func (r *overrideResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -110,6 +126,10 @@ func (r *overrideResource) Read(ctx context.Context, req resource.ReadRequest, r
 	}
 	if err := prior.validateState(); err != nil {
 		resp.Diagnostics.AddError("Invalid experiment override state", err.Error())
+		return
+	}
+	if _, err := resolveBinding(ctx, r.client, &prior.overrideBinding); err != nil {
+		resp.Diagnostics.AddError("Cannot verify experiment override scope", err.Error())
 		return
 	}
 	name := prior.Name.ValueString()
@@ -133,7 +153,7 @@ func (r *overrideResource) Read(ctx context.Context, req resource.ReadRequest, r
 		resp.State.RemoveResource(ctx)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, snapshot.overrideState(name))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, snapshot.overrideState(name, prior.overrideBinding))...)
 }
 
 func (r *overrideResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -156,6 +176,10 @@ func (r *overrideResource) Update(ctx context.Context, req resource.UpdateReques
 		resp.Diagnostics.AddError("Cannot rename experiment override", "Changing the experiment name requires replacement.")
 		return
 	}
+	if _, err := resolveBinding(ctx, r.client, &prior.overrideBinding); err != nil {
+		resp.Diagnostics.AddError("Cannot verify experiment override scope", err.Error())
+		return
+	}
 	if plan.Override.Equal(prior.Override) {
 		resp.Diagnostics.Append(resp.State.Set(ctx, prior)...)
 		return
@@ -167,7 +191,7 @@ func (r *overrideResource) Update(ctx context.Context, req resource.UpdateReques
 		resp.Diagnostics.AddError("Cannot update experiment override", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, snapshot.overrideState(name))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, snapshot.overrideState(name, prior.overrideBinding))...)
 }
 
 func (r *overrideResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -178,6 +202,10 @@ func (r *overrideResource) Delete(ctx context.Context, req resource.DeleteReques
 	}
 	if err := prior.validateState(); err != nil {
 		resp.Diagnostics.AddError("Invalid experiment override state", err.Error())
+		return
+	}
+	if _, err := resolveBinding(ctx, r.client, &prior.overrideBinding); err != nil {
+		resp.Diagnostics.AddError("Cannot verify experiment override scope", err.Error())
 		return
 	}
 	_, err := writeOverride(ctx, r.client, prior.Name.ValueString(), nil, prior.Revision.ValueInt64())
@@ -194,6 +222,11 @@ func (r *overrideResource) ImportState(ctx context.Context, req resource.ImportS
 		resp.Diagnostics.AddError("Invalid experiment override import ID", "Use hub/name with a valid experiment name.")
 		return
 	}
+	binding, err := resolveBinding(ctx, r.client, nil)
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot verify experiment override scope", err.Error())
+		return
+	}
 	snapshot, entry, err := r.readRegistered(ctx, name)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot import experiment override", err.Error())
@@ -203,7 +236,7 @@ func (r *overrideResource) ImportState(ctx context.Context, req resource.ImportS
 		resp.Diagnostics.AddError("No experiment override to import", "The Hub reports no stored override for this name.")
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, snapshot.overrideState(name))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, snapshot.overrideState(name, binding))...)
 }
 
 func (r *overrideResource) readRegistered(ctx context.Context, name string) (adminSnapshot, adminExperiment, error) {
@@ -215,15 +248,16 @@ func (r *overrideResource) readRegistered(ctx context.Context, name string) (adm
 	return snapshot, entry, err
 }
 
-func (s adminSnapshot) overrideState(name string) overrideModel {
+func (s adminSnapshot) overrideState(name string, binding overrideBinding) overrideModel {
 	entry := s.Experiments[name]
 	return overrideModel{
-		ID:       types.StringValue(overrideIDPrefix + name),
-		Name:     types.StringValue(name),
-		Override: types.BoolPointerValue(entry.Override),
-		Default:  types.BoolValue(entry.Default),
-		Enabled:  types.BoolValue(entry.Enabled),
-		Revision: types.Int64Value(s.Revision),
+		overrideBinding: binding,
+		ID:              types.StringValue(overrideIDPrefix + name),
+		Name:            types.StringValue(name),
+		Override:        types.BoolPointerValue(entry.Override),
+		Default:         types.BoolValue(entry.Default),
+		Enabled:         types.BoolValue(entry.Enabled),
+		Revision:        types.Int64Value(s.Revision),
 	}
 }
 
