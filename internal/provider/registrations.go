@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
 	"github.com/hashicorp/terraform-plugin-framework/action"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -12,7 +13,9 @@ import (
 // ProviderData to data sources, resources, and actions.
 
 func (*scionProvider) DataSources(context.Context) []func() datasource.DataSource {
-	return nil
+	return []func() datasource.DataSource{
+		preset.NewDataSource,
+	}
 }
 
 func (*scionProvider) Resources(context.Context) []func() resource.Resource {
