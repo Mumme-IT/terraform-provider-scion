@@ -60,7 +60,7 @@ Falls erreichbar, liefert der geschützte `GET /api/v1/admin/maintenance/update-
 
 ## Finaler Trigger-Vertrag
 
-Geprüfter Provider-Stand: [`39ea714d1e82eb6270b6fa70b3247b934e4b9d54`][provider-final] nach G06 (`25d3eef`, `e303333`) und O03 (`cbeec0f`, `cf70b34`).
+Geprüfter Provider-Stand: `39ea714d1e82eb6270b6fa70b3247b934e4b9d54` nach G06 (`25d3eef`, `e303333`) und O03 (`cbeec0f`, `cf70b34`).
 
 - **Schema und State:** `scion_trigger` bleibt bei Schema-Version `0`. G06 ergänzt die geordnete Aktionsliste um `message`, `github.comment` und `exec` sowie zusätzliche Felder für `dispatch_agent`. G06 erweitert auch den Subject-Vertrag und ergänzt Benachrichtigungen. Der Framework-Roundtrip liest den synthetischen State aus dem Schema vor `e303333` auch danach ohne eigenen Upgrader. Er erhält Projekt- und Trigger-ID, Regel- und Aktionsreihenfolge, typisierte Preset-Form, Pause und Revision. Fehlende neue Felder erzeugen dabei weder eine Policy noch eine Agent-Zuordnung. Das belegt die getestete Form von State v0, keine Migration zu einem künftigen v3-Provider-Schema. [Schema][provider-schema] · [State-Fixture](../internal/compatibility/testdata/trigger-state-v0.json)
 - **Import und Readback:** Beide Hub-Pins geben für gültige alte skalare Speichereinträge `match.rules` und `actions` als kanonische Listen aus. Einzelspiegelungen sind kein Ersatz für diese Listen. Der Provider importiert `projektUUID/triggerUUID` mit einem Item-GET und bindet bei verifizierbarer Identität den Scope über `GET /auth/me`. Projekt und Trigger müssen übereinstimmen, der numerische ETag muss zu `authorizationRevision` passen. Der Offline-Vertrag erhält Pause, Form und G06-Aktionsreihenfolge. Unveränderte Konfiguration ergibt auf der kanonischen Fixture einen leeren Protokollplan. Readback nur mit Einzelspiegelungen, redigiertem Kommando, `includeAgentMessages`, `message.offline: "start"` oder Chat-/Jira-Quelle liefert Importfehler ohne übernommenen State. Der geprüfte Refresh mit `includeAgentMessages` meldet einen Fehler und erhält den bisherigen State. [DTO Baseline][read2] · [DTO Vergleich][read3] · [Provider-Import][provider-import]
@@ -99,8 +99,9 @@ set -eu
 export GOMAXPROCS=2 GOPROXY=off GOTOOLCHAIN=local
 fixtures="$PWD/internal/compatibility/testdata"
 export SCION_U01_STATE_FIXTURE="$fixtures/trigger-state-v0.json"
-for pin in 25d3eefb1f9b9f9b42f4f24913d8869dbaee20bf 39ea714d1e82eb6270b6fa70b3247b934e4b9d54; do
+for pin in 25d3eefb1f9b9f9b42f4f24913d8869dbaee20bf 39ea714d1e82eb6270b6fa70b3247b934e4b9d54; do (
   tree=$(mktemp -d)
+  trap 'rm -rf -- "$tree"' EXIT
   git archive --output="$tree/provider.tar" "$pin"
   tar -xf "$tree/provider.tar" -C "$tree"
   python3 -c 'import json,sys; print(json.dumps({"Replace": {sys.argv[1]: sys.argv[2]}}))' \
@@ -110,7 +111,7 @@ for pin in 25d3eefb1f9b9f9b42f4f24913d8869dbaee20bf 39ea714d1e82eb6270b6fa70b324
     *) tests='^TestU01' ;;
   esac
   (cd "$tree" && go test -p 1 -overlay overlay.json ./internal/provider -run "$tests" -count=1)
-done
+); done
 ```
 
 In jedem verifizierten Scion-Quellbaum prüfen die Originaltests die GitHub-Compiler. Im Vergleichsbaum kommt der Jira-Compiler hinzu:
@@ -157,8 +158,8 @@ done
 [jira-ingress]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/server.go#L9912-L9921
 [jira-config2]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_jira.go#L56-L114
 [jira-resolver]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/jira_webhook_ingress.go#L785-L846
-[o03-registration]: https://github.com/Mumme-IT/scion-terraform-provider/blob/cf70b34a4b8166785be83511e73793753f1ab058/internal/provider/registrations.go
-[o03-config]: https://github.com/Mumme-IT/scion-terraform-provider/blob/cf70b34a4b8166785be83511e73793753f1ab058/internal/provider/jira/config.go#L43-L55
+[o03-registration]: ../internal/provider/registrations.go
+[o03-config]: ../internal/provider/jira/config.go#L43-L55
 [scim]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/server.go#L9833-L9862
 [scim-auth]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/scim_auth.go#L379-L415
 [snapshot]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/server.go#L9754-L9757
@@ -172,12 +173,11 @@ done
 [commit]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/version/version.go#L71-L84
 [dialects]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/trigger_rules.go#L40-L71
 [experiments]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/handlers_experiments.go#L38-L70
-[provider-final]: https://github.com/Mumme-IT/scion-terraform-provider/tree/39ea714d1e82eb6270b6fa70b3247b934e4b9d54
-[provider-schema]: https://github.com/Mumme-IT/scion-terraform-provider/blob/39ea714d1e82eb6270b6fa70b3247b934e4b9d54/internal/provider/trigger/resource_schema.go#L28-L76
-[provider-import]: https://github.com/Mumme-IT/scion-terraform-provider/blob/39ea714d1e82eb6270b6fa70b3247b934e4b9d54/internal/provider/trigger/resource.go#L159-L185
-[provider-read]: https://github.com/Mumme-IT/scion-terraform-provider/blob/39ea714d1e82eb6270b6fa70b3247b934e4b9d54/internal/provider/trigger/read.go#L100-L149
-[provider-compile]: https://github.com/Mumme-IT/scion-terraform-provider/blob/39ea714d1e82eb6270b6fa70b3247b934e4b9d54/internal/provider/preset/data_source.go#L127-L188
-[provider-definition]: https://github.com/Mumme-IT/scion-terraform-provider/blob/39ea714d1e82eb6270b6fa70b3247b934e4b9d54/internal/provider/trigger/wire.go#L72-L120
+[provider-schema]: ../internal/provider/trigger/resource_schema.go#L28-L76
+[provider-import]: ../internal/provider/trigger/resource.go#L159-L185
+[provider-read]: ../internal/provider/trigger/read.go#L100-L149
+[provider-compile]: ../internal/provider/preset/data_source.go#L127-L188
+[provider-definition]: ../internal/provider/trigger/wire.go#L72-L120
 [read2]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/trigger_response.go#L532-L630
 [read3]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/trigger_response.go#L567-L665
 [write3-warnings]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/handlers_triggers_test.go#L4313-L4355
