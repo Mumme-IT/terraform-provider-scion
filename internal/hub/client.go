@@ -123,13 +123,18 @@ type Request struct {
 	Segments []string
 	Query    url.Values
 	Body     any
+
+	// PricingIfMatch is accepted only on individual pricing alias and override
+	// PUT and DELETE requests. It must come from a verified pricing revision.
+	PricingIfMatch *time.Time
 }
 
 // Response contains metadata that callers can use to interpret an API response.
 type Response struct {
-	StatusCode int
-	RequestID  string
-	ETag       *int64 // Nil unless the Hub sends one quoted, canonical decimal revision.
+	StatusCode  int
+	RequestID   string
+	ETag        *int64     // Nil unless the Hub sends one quoted, canonical decimal revision.
+	PricingETag *time.Time // Nil unless a pricing row response has one strong timestamp ETag.
 }
 
 // Do sends one Hub request. A non-nil result must point to a JSON decode target
@@ -143,6 +148,14 @@ func (c *Client) Do(ctx context.Context, request Request, result any) (Response,
 	for _, segment := range request.Segments {
 		if !validSegment(segment) {
 			return Response{}, errors.New("invalid Hub API path segment")
+		}
+	}
+	pricingKind, pricingItem := pricingRoute(request.Segments)
+	if request.PricingIfMatch != nil {
+		if !pricingItem || len(request.Query) != 0 ||
+			(request.Method != http.MethodPut && request.Method != http.MethodDelete) ||
+			!validPricingRevision(*request.PricingIfMatch) {
+			return Response{}, errors.New("a valid pricing timestamp precondition is only allowed on a pricing item PUT or DELETE")
 		}
 	}
 	target := appendSegments(c.base, request.Segments)
@@ -163,6 +176,9 @@ func (c *Client) Do(ctx context.Context, request Request, result any) (Response,
 	req.GetBody = nil // Do not make a submitted JSON body replayable.
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
+	if request.PricingIfMatch != nil {
+		req.Header.Set("If-Match", `"`+request.PricingIfMatch.UTC().Format(time.RFC3339Nano)+`"`)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -178,9 +194,12 @@ func (c *Client) Do(ctx context.Context, request Request, result any) (Response,
 		ETag:       parseETag(resp.Header.Values("ETag")),
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		apiError := c.apiError(request.Method, response, resp)
+		apiError := c.apiError(request.Method, pricingKind, pricingItem, response, resp)
 		response.RequestID = apiError.RequestID
 		return response, apiError
+	}
+	if pricingItem || (pricingKind != "" && request.Method == http.MethodPost) {
+		response.PricingETag = parsePricingETag(resp.Header.Values("ETag"))
 	}
 	if result == nil {
 		return response, nil

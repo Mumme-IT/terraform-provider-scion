@@ -218,7 +218,7 @@ func TestQuotaImportAndWritesFailClosedOnAmbiguousIdentity(t *testing.T) {
 func fixture(t *testing.T, handler http.HandlerFunc) *hub.Client {
 	t.Helper()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+fixtureToken {
+		if r.URL.Path != "/healthz" && r.Header.Get("Authorization") != "Bearer "+fixtureToken {
 			t.Error("missing Bearer credential")
 			w.WriteHeader(http.StatusUnauthorized)
 			return

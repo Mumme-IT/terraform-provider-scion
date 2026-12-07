@@ -201,8 +201,7 @@ type pricingOverrideModel struct {
 	UpdatedAt *string      `tfsdk:"updated_at"`
 }
 
-// NewPricingAliasDataSource reads one operator alias. Pricing writes need
-// timestamp If-Match support on the shared Hub client.
+// NewPricingAliasDataSource reads one operator alias.
 func NewPricingAliasDataSource() datasource.DataSource {
 	return &snapshot[pricingAliasModel]{
 		name: "pricing_alias",
