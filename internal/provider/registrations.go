@@ -11,6 +11,7 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/githubproject"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/health"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/lookups"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/membership"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/project"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/projectdirectory"
@@ -58,6 +59,9 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		lookups.NewProjectGitHub,
 		lookups.NewProjectGitHubTriggerSettings,
 		lookups.NewTemplate,
+		membership.NewProjectMembersDataSource,
+		membership.NewProjectVisitorsDataSource,
+		membership.NewVisitorGrantsDataSource,
 		preset.NewDataSource,
 		project.NewExportInventoryDataSource,
 		project.NewImportChecklistDataSource,
@@ -110,6 +114,8 @@ func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 		githubproject.NewGitIdentityResource,
 		githubproject.NewInstallationResource,
 		githubproject.NewPermissionsResource,
+		membership.NewProjectMemberResource,
+		membership.NewProjectVisitorResource,
 		project.NewResource,
 		projectsettings.NewProjectMessagePolicyResource,
 		quota.NewEntitlementResource,
@@ -131,6 +137,7 @@ func (*scionProvider) Actions(context.Context) []func() action.Action {
 		githubapp.NewDiscoverInstallationsAction,
 		githubapp.NewSyncPermissionsAction,
 		githubproject.NewCheckAction,
+		membership.NewProjectTransferOwnershipAction,
 		projectsettings.NewProjectMessagePolicyTestAction,
 		projectsettings.NewProjectMessagingPolicySetAction,
 		projectsettings.NewProjectSettingsSetAction,
