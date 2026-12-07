@@ -327,7 +327,7 @@ func (r *metadataResource) Create(ctx context.Context, req resource.CreateReques
 	if err != nil {
 		var failure *hub.APIError
 		if len(files) > 0 && errors.As(err, &failure) && failure.StatusCode == http.StatusConflict {
-			err = errors.New("Hub rejected catalog creation (HTTP 409). If a previous apply retained the entry, untaint it and plan again. To manage an untracked entry, import its scoped ID and explicitly assume content ownership")
+			err = fmt.Errorf("Hub rejected catalog creation: %w. If a previous apply retained the entry, untaint it and plan again. To manage an untracked entry, import its scoped ID and explicitly assume content ownership", failure)
 		}
 		catalogError(&resp.Diagnostics, "Create", r.kind, scope, err)
 		return

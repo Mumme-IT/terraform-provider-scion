@@ -109,8 +109,8 @@ type manifestFile struct {
 	Mode string `json:"mode" tfsdk:"mode"`
 }
 
-// catalogItem decodes only durable metadata. The Hub also returns derived
-// config, storage locations, and upload information that do not belong in state.
+// catalogItem decodes metadata and the storage fields needed to verify uploads.
+// Storage fields are never saved in Terraform state.
 type catalogItem struct {
 	metadataFields
 	ID                   string         `json:"id"`
@@ -124,6 +124,9 @@ type catalogItem struct {
 	BaseTemplate         string         `json:"baseTemplate"`
 	ContentHash          string         `json:"contentHash"`
 	Files                []manifestFile `json:"files"`
+	StorageBucket        string         `json:"storageBucket"`
+	StoragePath          string         `json:"storagePath"`
+	Layout               string         `json:"layout"`
 }
 
 func (item catalogItem) catalogID(kind catalogKind) catalogID {
@@ -234,19 +237,30 @@ type catalogAPI struct {
 }
 
 func (api catalogAPI) read(ctx context.Context, id catalogID) (catalogItem, error) {
-	var item catalogItem
-	err := request(ctx, api.client, hub.Request{
-		Method: http.MethodGet, Segments: []string{api.kind.collection(), id.object},
-	}, &item, http.StatusOK)
-	if err != nil {
-		var failure *hub.APIError
-		if errors.As(err, &failure) && failure.StatusCode == http.StatusNotFound {
-			return catalogItem{}, fmt.Errorf("%w; the Hub also returns 404 for denied reads, so absence cannot be verified", err)
-		}
-		return catalogItem{}, err
-	}
-	err = item.validate(api.kind, id.scope, id.object)
+	item, _, err := api.readItem(ctx, id)
 	return item, err
+}
+
+func (api catalogAPI) readItem(ctx context.Context, id catalogID) (catalogItem, hub.Response, error) {
+	if api.client == nil {
+		return catalogItem{}, hub.Response{}, errors.New("provider configuration did not supply a Hub client")
+	}
+	var item catalogItem
+	resp, err := api.client.Do(ctx, hub.Request{
+		Method: http.MethodGet, Segments: []string{api.kind.collection(), id.object},
+	}, &item)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		var failure *hub.APIError
+		err = catalogHubFailure(resp, err)
+		if errors.As(err, &failure) && failure.StatusCode == http.StatusNotFound {
+			return catalogItem{}, resp, fmt.Errorf("%w; the Hub also returns 404 for denied reads, so absence cannot be verified", err)
+		}
+		return catalogItem{}, resp, err
+	}
+	if err := item.validate(api.kind, id.scope, id.object); err != nil {
+		return catalogItem{}, resp, fmt.Errorf("%w (%s)", err, hubStatus(resp))
+	}
+	return item, resp, nil
 }
 
 type catalogPage struct {

@@ -3,6 +3,7 @@ package skills
 import (
 	"context"
 
+	"github.com/Mumme-IT/scion-terraform-provider/internal/signedupload"
 	"github.com/hashicorp/terraform-plugin-framework/action"
 	"github.com/hashicorp/terraform-plugin-framework/action/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -69,9 +70,7 @@ func (a *publishAction) Invoke(ctx context.Context, req action.InvokeRequest, re
 	for _, file := range files {
 		input = append(input, publishFileInput{file.Path.ValueString(), file.Source.ValueString(), file.SHA256.ValueString(), file.Mode.ValueString()})
 	}
-	client := signedHTTPClient(nil)
-	defer client.CloseIdleConnections()
-	if err := publishRevision(ctx, a.client, client, config.SkillID.ValueString(), config.Version.ValueString(), input); err != nil {
+	if err := publishRevision(ctx, a.client, signedupload.NewClient(nil), config.SkillID.ValueString(), config.Version.ValueString(), input); err != nil {
 		report(&resp.Diagnostics, "skill publication", err)
 		return
 	}

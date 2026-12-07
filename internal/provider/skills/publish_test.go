@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/signedupload"
 )
 
 const (
@@ -75,7 +76,10 @@ func TestPublishRevisionContract(t *testing.T) {
 		{"missing target", "exactly one upload target", []string{"actor", "skill", "list", "create"}},
 		{"expired target", "invalid, duplicate, or expired upload target", []string{"actor", "skill", "list", "create"}},
 		{"foreign Hub target", "does not identify the expected signed draft file", []string{"actor", "skill", "list", "create"}},
-		{"foreign header", "unsupported upload header", []string{"actor", "skill", "list", "create"}},
+		{"foreign signed target", "does not identify the expected signed draft file", []string{"actor", "skill", "list", "create"}},
+		{"expired signed target", "does not identify the expected signed draft file", []string{"actor", "skill", "list", "create"}},
+		{"wrong signed path", "does not identify the expected signed draft file", []string{"actor", "skill", "list", "create"}},
+		{"foreign header", "does not identify the expected signed draft file", []string{"actor", "skill", "list", "create"}},
 		{"missing stored file", "HTTP 400", []string{"actor", "skill", "list", "create", "version", "put", "version", "finalize", "version"}},
 		{"finalize collision", "HTTP 409", []string{"actor", "skill", "list", "create", "version", "put", "version", "finalize", "version"}},
 		{"lost finalize", "request was not repeated", []string{"actor", "skill", "list", "create", "version", "put", "version", "finalize", "version"}},
@@ -115,6 +119,7 @@ func TestPublishChecksPinnedUploadTargetEncodingAndScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := fixtureProjectSkill()
+	parent.Slug = "renamed"
 	const path = "nested/ space%#?.txt"
 	const number = "1.2.3+build.7"
 	base := "https://hub.invalid"
@@ -147,10 +152,15 @@ func TestPublishChecksPinnedUploadTargetEncodingAndScope(t *testing.T) {
 		{"GCS escaped path delimiter", strings.Replace(gcs, "nested/", "nested%2F", 1), false, ""},
 		{"GCS wrong path encoding", strings.Replace(gcs, "%20space", "+space", 1), false, ""},
 		{"GCS invalid authority", strings.Replace(gcs, "storage.googleapis.com", "storage.googleapis.com.foreign.invalid", 1), false, ""},
+		{"GCS trailing DNS dot", strings.Replace(gcs, "storage.googleapis.com", "storage.googleapis.com.", 1), false, ""},
+		{"GCS explicit default port", strings.Replace(gcs, "storage.googleapis.com", "storage.googleapis.com:443", 1), false, ""},
 		{"GCS invalid port", strings.Replace(gcs, "storage.googleapis.com", "storage.googleapis.com:444", 1), false, ""},
+		{"GCS unexpected userinfo", strings.Replace(gcs, "storage.googleapis.com", "private@storage.googleapis.com", 1), false, ""},
 		{"GCS turned Hub target", strings.Replace(gcs, "storage.googleapis.com", "hub.invalid", 1), false, ""},
 		{"GCS arbitrary query", strings.Split(gcs, "?")[0] + "?sig=" + testSignature, false, ""},
 		{"GCS expired signature", strings.Split(gcs, "?")[0] + "?" + fixtureGCSQuery(now.Add(-time.Hour)), false, ""},
+		{"GCS excessive signature TTL", strings.Replace(gcs, "Expires=900", "Expires=901", 1), false, ""},
+		{"GCS incorrect signature shape", strings.Replace(gcs, strings.Repeat("ab", 256), "ab", 1), false, ""},
 		{"GCS unexpected version query", gcs + "&" + rawQuery, false, ""},
 		{"GCS unexpected headers", gcs, true, ""},
 	} {
@@ -160,13 +170,13 @@ func TestPublishChecksPinnedUploadTargetEncodingAndScope(t *testing.T) {
 				headers["Content-Type"] = "application/octet-stream"
 			}
 			targets := []uploadTarget{{Path: path, URL: tt.target, Method: http.MethodPut, Headers: headers, Expires: now.Add(time.Minute)}}
-			local, err := checkTargets(client, parent, number, targets, map[string][]byte{path: nil})
+			verified, err := checkTargets(client, parent, number, targets, map[string][]byte{path: nil})
 			if tt.want == "" {
 				if err == nil || strings.Contains(err.Error(), tt.target) {
 					t.Fatal("expected a safe rejection")
 				}
-			} else if err != nil || local[path] != (tt.want == "local") {
-				t.Fatalf("want %s classification, got %v: %v", tt.want, local, err)
+			} else if target, ok := verified[path]; err != nil || !ok || (target == nil) != (tt.want == "local") {
+				t.Fatalf("expected %s classification: %v", tt.want, err)
 			}
 		})
 	}
@@ -243,16 +253,21 @@ func newPublicationFixture(t *testing.T, mode string) *publicationFixture {
 	return f
 }
 
-func (f *publicationFixture) signedClient() *http.Client {
-	transport := f.storage.Client().Transport.(*http.Transport).Clone()
+func (f *publicationFixture) signedClient() *signedupload.Client {
+	return fixtureStorageClient(f.storage)
+}
+
+func fixtureStorageClient(storage *httptest.Server) *signedupload.Client {
+	transport := storage.Client().Transport.(*http.Transport).Clone()
+	transport.DisableKeepAlives = true
 	transport.TLSClientConfig.ServerName = "127.0.0.1"
 	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if addr != "storage.googleapis.com:443" {
 			return nil, errors.New("unexpected fixture connection")
 		}
-		return (&net.Dialer{}).DialContext(ctx, network, f.storage.Listener.Addr().String())
+		return (&net.Dialer{}).DialContext(ctx, network, storage.Listener.Addr().String())
 	}
-	return signedHTTPClient(transport)
+	return signedupload.NewClient(transport)
 }
 
 func (f *publicationFixture) check(t *testing.T, want ...string) {
@@ -352,6 +367,12 @@ func (f *publicationFixture) handle(t *testing.T, w http.ResponseWriter, r *http
 		case "foreign Hub target":
 			targets[0].URL = "https://127.0.0.1:1" + parent + "/files/SKILL.md?version=1.2.3"
 			targets[0].Headers = map[string]string{"Content-Type": "application/octet-stream"}
+		case "foreign signed target":
+			targets[0].URL = strings.Replace(targets[0].URL, "https://storage.googleapis.com", f.storage.URL, 1)
+		case "expired signed target":
+			targets[0].URL = strings.Split(targets[0].URL, "?")[0] + "?" + fixtureGCSQuery(now.Add(-time.Hour))
+		case "wrong signed path":
+			targets[0].URL = strings.Replace(targets[0].URL, "/fixture/", "/other-skill/", 1)
 		case "foreign header":
 			targets[0].Headers = map[string]string{"Authorization": "Bearer " + testToken}
 		}
@@ -429,11 +450,10 @@ func TestSignedUploadDoesNotSendCredentialsOrFollowRedirect(t *testing.T) {
 		t.Error("followed a signed upload redirect")
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	defer destination.Close()
-	signature := "private-url-signature"
+	t.Cleanup(destination.Close)
 	content := "private upload bytes"
 	source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut || r.URL.Query().Get("sig") != signature {
+		if r.Method != http.MethodPut || r.URL.Query().Get("X-Goog-Signature") != strings.Repeat("ab", 256) {
 			t.Error("did not preserve the signed PUT")
 		}
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
@@ -443,23 +463,36 @@ func TestSignedUploadDoesNotSendCredentialsOrFollowRedirect(t *testing.T) {
 		if err != nil || string(body) != content {
 			t.Error("did not send the verified bytes")
 		}
-		http.Redirect(w, r, destination.URL, http.StatusTemporaryRedirect)
+		http.Redirect(w, r, destination.URL, http.StatusSeeOther)
 	}))
-	defer source.Close()
-	err := putSigned(context.Background(), signedHTTPClient(source.Client().Transport), source.URL+"/skill?sig="+signature, []byte(content))
-	if err == nil || !strings.Contains(err.Error(), "307") || strings.Contains(err.Error(), signature) || strings.Contains(err.Error(), content) {
-		t.Fatalf("expected a safe redirect refusal")
+	t.Cleanup(source.Close)
+	status, err := fixtureStorageClient(source).Put(t.Context(), fixtureSignedTarget(t), []byte(content))
+	if err != nil || status != http.StatusSeeOther {
+		t.Fatal("expected a safe redirect refusal")
 	}
 }
 
 func TestSignedUploadScrubsTransportError(t *testing.T) {
-	client := signedHTTPClient(roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return nil, errors.New("private-url-signature private upload bytes")
+	client := signedupload.NewClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.GetBody != nil {
+			t.Error("transport can reconstruct the body")
+		}
+		return nil, errors.Join(context.DeadlineExceeded, errors.New("private-url-signature private upload bytes"))
 	}))
-	err := putSigned(context.Background(), client, "https://local.invalid/skill?sig=private-url-signature", []byte("private upload bytes"))
-	if err == nil || strings.Contains(err.Error(), "private") {
+	_, err := client.Put(t.Context(), fixtureSignedTarget(t), []byte("private upload bytes"))
+	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "private") {
 		t.Fatal("expected a sanitized transport error")
 	}
+}
+
+func fixtureSignedTarget(t *testing.T) *signedupload.Target {
+	t.Helper()
+	now := time.Now().UTC()
+	target, err := signedupload.Validate("https://storage.googleapis.com/"+testBucket+"/skill?"+fixtureGCSQuery(now), testBucket, "skill", nil, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return target
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

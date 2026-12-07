@@ -1,16 +1,9 @@
 package catalog
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/pem"
 	"fmt"
 	"io"
-	"math/big"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,14 +16,16 @@ import (
 )
 
 const (
-	contentUploadID  = "30000000-0000-4000-8000-000000000001"
-	fileBody         = "hello\n"
-	fileHash         = "sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
-	contentHashV1    = "sha256:b48866e42dfee8c6a812516b4aff622544b5781ee28edeaea089f577747c1dab"
-	contentHashV2    = "sha256:30ea7f56dc2cffd3ac1e744a7f5278ffa691ddac27c7d68f82d638017cad515f"
-	twoFilesHashV2   = "sha256:c598cd66ca3d90b8f6fb017c69a5668ebdfd2161e8be2e81f6094662cd692057"
-	storageSignature = "fixture-secret-signature"
-	upstreamError    = "fixture-upstream-raw-error"
+	contentUploadID = "30000000-0000-4000-8000-000000000001"
+	fileBody        = "hello\n"
+	fileHash        = "sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
+	contentHashV1   = "sha256:b48866e42dfee8c6a812516b4aff622544b5781ee28edeaea089f577747c1dab"
+	contentHashV2   = "sha256:30ea7f56dc2cffd3ac1e744a7f5278ffa691ddac27c7d68f82d638017cad515f"
+	twoFilesHashV2  = "sha256:c598cd66ca3d90b8f6fb017c69a5668ebdfd2161e8be2e81f6094662cd692057"
+	storageBucket   = "fixture-catalog-bucket"
+	storageOrigin   = "https://storage.googleapis.com"
+	storageAccount  = "fixture-secret-signing-account@example.invalid"
+	upstreamError   = "fixture-upstream-raw-error: /tmp/private-local-file https://marker.invalid/private-signed-url?uploadId=redacted"
 )
 
 type fixtureContentFile struct {
@@ -39,6 +34,7 @@ type fixtureContentFile struct {
 
 var text = fixtureContentFile{"nested/file.txt", fileBody, fileHash, "0644"}
 var script = fixtureContentFile{"z.sh", "#!/bin/sh\n", "sha256:a8076d3d28d21e02012b20eaf7dbf75409a6277134439025f282e368e3305abf", "0755"}
+var storageSignature = strings.Repeat("ea", 256)
 
 func (f fixtureContentFile) transfer() map[string]any {
 	return map[string]any{"path": f.path, "size": float64(len(f.body))}
@@ -80,23 +76,26 @@ func newPublicationFixture(t *testing.T, kind catalogKind, mode string) *publica
 	}
 	collection := "/api/v1/" + kind.collection()
 	parent := collection + "/" + id
-	storagePath := "/catalog/example." + id + ".staging/" + contentUploadID + "/"
+	contentBase := "hubs/fixture/" + kind.collection() + "/global/example." + id
+	f.item["layout"], f.item["storageBucket"], f.item["storagePath"] = "blobs", storageBucket, contentBase
+	storagePath := "/" + storageBucket + "/" + contentBase + ".staging/" + contentUploadID + "/"
 	var object *httptest.Server
 	if mode == "object" {
-		object = contentStorageServer(t, func(w http.ResponseWriter, r *http.Request) {
+		object = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			for _, name := range []string{"Authorization", "Proxy-Authorization", "Cookie", "Referer"} {
+			for _, name := range []string{"Authorization", "Proxy-Authorization", "Cookie", "Referer", "Content-Type"} {
 				if r.Header.Get(name) != "" {
 					t.Errorf("object staging received %s", name)
 				}
 			}
-			if r.Method != http.MethodPut || !strings.HasPrefix(r.URL.Path, storagePath) ||
+			if r.Method != http.MethodPut || r.Host != "storage.googleapis.com" || !strings.HasPrefix(r.URL.Path, storagePath) ||
 				r.URL.Query().Get("X-Goog-Signature") != storageSignature {
 				t.Error("object staging request does not match signed upload receipt")
 			}
 			f.stage(t, w, r, strings.TrimPrefix(r.URL.Path, storagePath))
-		})
+		}))
+		t.Cleanup(object.Close)
 	}
 	server := catalogServer(t, func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -111,19 +110,33 @@ func newPublicationFixture(t *testing.T, kind catalogKind, mode string) *publica
 			fixtureJSON(t, w, http.StatusCreated, map[string]any{wrapper: f.item})
 		case r.Method == http.MethodGet && r.URL.Path == parent:
 			f.counts["read"]++
+			w.Header().Set("X-Request-ID", "fixture-readback")
+			if f.failure == "readback" && f.counts["finalize"] > 0 {
+				fixtureJSON(t, w, http.StatusForbidden, map[string]any{"error": map[string]string{"code": "forbidden", "message": upstreamError}})
+				return
+			}
 			fixtureJSON(t, w, http.StatusOK, f.item)
 		case r.Method == http.MethodPost && r.URL.Path == parent+"/upload":
 			f.counts["upload"]++
+			w.Header().Set("X-Request-ID", "fixture-upload")
+			if f.failure == "upload" {
+				fixtureJSON(t, w, http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "validation_error", "message": upstreamError}})
+				return
+			}
 			clear(f.staged)
 			var requested, targets []any
 			for _, file := range f.files {
 				requested = append(requested, file.transfer())
-				expires := time.Now().Add(time.Minute)
+				now := time.Now().UTC()
+				expires := now.Add(15 * time.Minute)
 				headers := map[string]string{"Content-Type": "application/octet-stream"}
 				target := "https://" + r.Host + parent + "/files/" + file.path + "?uploadId=" + contentUploadID
 				if object != nil {
-					objectTarget := url.URL{Path: storagePath + file.path, RawQuery: storageQuery()}
-					target = object.URL + objectTarget.String()
+					if f.failure == "expired-signature" {
+						now = now.Add(-time.Hour)
+					}
+					objectTarget := url.URL{Path: storagePath + file.path, RawQuery: storageQuery(now)}
+					target = storageOrigin + objectTarget.String()
 					headers = map[string]string{}
 				}
 				if f.failure == "expiry" {
@@ -132,8 +145,11 @@ func newPublicationFixture(t *testing.T, kind catalogKind, mode string) *publica
 				if f.failure == "header" {
 					headers["Authorization"] = "Bearer " + fixtureToken
 				}
-				if f.failure == "wrong-object" {
-					target = strings.Replace(target, id+".staging", otherID+".staging", 1)
+				switch f.failure {
+				case "wrong-object":
+					target = strings.Replace(target, "/global/example.", "/global/other.", 1)
+				case "wrong-host":
+					target = strings.Replace(target, storageOrigin, object.URL, 1)
 				}
 				targets = append(targets, map[string]any{"path": file.path, "method": "PUT", "expires": expires, "url": target, "headers": headers})
 			}
@@ -146,6 +162,7 @@ func newPublicationFixture(t *testing.T, kind catalogKind, mode string) *publica
 			f.stage(t, w, r, strings.TrimPrefix(r.URL.Path, parent+"/files/"))
 		case r.Method == http.MethodPost && r.URL.Path == parent+"/finalize":
 			f.counts["finalize"]++
+			w.Header().Set("X-Request-ID", "fixture-finalize")
 			f.finalize(t, w, r)
 		default:
 			t.Errorf("unexpected catalog request: %s %s", r.Method, r.URL.Path)
@@ -154,39 +171,16 @@ func newPublicationFixture(t *testing.T, kind catalogKind, mode string) *publica
 	})
 	f.tf = newTerraformFixture(t, server)
 	if object != nil {
-		certFile := filepath.Join(f.tf.dir, "storage.pem")
 		cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: object.Certificate().Raw})
-		writeFixture(t, certFile, string(cert))
-		f.tf.environment = append(f.tf.environment, "SSL_CERT_FILE="+certFile)
+		f.tf.environment = append(f.tf.environment, "SCION_F01_STORAGE_ADDR="+object.Listener.Addr().String(), "SCION_F01_STORAGE_CERT="+string(cert))
 	}
 	return f
 }
 
-func contentStorageServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert := &x509.Certificate{
-		SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
-		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
-	}
-	raw, err := x509.CreateCertificate(rand.Reader, cert, cert, key.Public(), key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewUnstartedServer(handler)
-	server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{raw}, PrivateKey: key}}}
-	server.StartTLS()
-	t.Cleanup(server.Close)
-	return server
-}
-
-func storageQuery() string {
+func storageQuery(now time.Time) string {
 	return url.Values{
-		"X-Goog-Algorithm": {"GOOG4-RSA-SHA256"}, "X-Goog-Credential": {"fixture-storage"},
-		"X-Goog-Date": {"20261207T120000Z"}, "X-Goog-Expires": {"60"},
+		"X-Goog-Algorithm": {"GOOG4-RSA-SHA256"}, "X-Goog-Credential": {storageAccount + "/" + now.Format("20060102") + "/auto/storage/goog4_request"},
+		"X-Goog-Date": {now.Format("20060102T150405Z")}, "X-Goog-Expires": {"900"},
 		"X-Goog-SignedHeaders": {"host"}, "X-Goog-Signature": {storageSignature},
 	}.Encode()
 }
@@ -200,8 +194,13 @@ func (f *publicationFixture) stage(t *testing.T, w http.ResponseWriter, r *http.
 	}
 	f.staged[name] = string(body)
 	if f.failure == "redirect" {
-		w.Header().Set("Location", r.URL.Path+"-redirect?"+storageQuery())
+		w.Header().Set("Location", r.URL.Path+"-redirect?"+storageQuery(time.Now().UTC()))
 		w.WriteHeader(http.StatusTemporaryRedirect)
+		return
+	}
+	if f.failure == "storage" {
+		w.Header().Set("X-Request-ID", "storage-do-not-forward")
+		fixtureJSON(t, w, http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "foreign_error", "message": upstreamError}})
 		return
 	}
 	if f.failure == "concurrent" {
@@ -291,7 +290,7 @@ func (f *publicationFixture) checkCounts(wantCreate, wantUpload, wantStage, want
 
 func assertNoTransferData(t *testing.T, output string) {
 	t.Helper()
-	for _, private := range []string{`hello\n`, contentUploadID, storageSignature, upstreamError, fixtureToken, "X-Goog-Signature", "?uploadId="} {
+	for _, private := range []string{`hello\n`, contentUploadID, storageSignature, storageAccount, storageBucket, "fixture-upstream-raw-error", "private-local-file", "private-signed-url", fixtureToken, "X-Goog-Signature", "?uploadId=", "storage-do-not-forward", "foreign_error"} {
 		if strings.Contains(output, private) {
 			t.Error("Terraform output contains upload data")
 		}
@@ -356,20 +355,26 @@ func TestTerraformCatalogContentDeletionAndTakeover(t *testing.T) {
 
 func TestTerraformCatalogPublicationFailures(t *testing.T) {
 	for _, tc := range []struct {
-		failure, mode, diagnostic string
-		kind                      catalogKind
-		stages, finalizations     int
+		failure, mode         string
+		kind                  catalogKind
+		stages, finalizations int
+		diagnostics           []string
 	}{
-		{"hash", "local", "rejected the catalog manifest or staged file hashes", templateKind, 1, 1},
-		{"expiry", "object", "catalog upload URL expired", templateKind, 0, 0},
-		{"conflict", "local", "template_conflict", templateKind, 1, 1},
-		{"conflict", "object", "harness_config_conflict", harnessConfigKind, 1, 1},
-		{"concurrent", "local", "catalog entry changed during staging", harnessConfigKind, 1, 0},
-		{"header", "object", "invalid catalog upload target", harnessConfigKind, 0, 0},
-		{"wrong-object", "object", "invalid catalog upload target", templateKind, 0, 0},
-		{"redirect", "local", "Hub rejected catalog staging (HTTP 307)", templateKind, 1, 0},
-		{"redirect", "object", "object storage rejected catalog staging (HTTP 307)", harnessConfigKind, 1, 0},
-		{"lost-before-commit", "object", "cannot verify the scoped active catalog manifest", harnessConfigKind, 1, 1},
+		{"upload", "local", templateKind, 0, 0, []string{"request catalog upload", "HTTP 400 (validation_error)", "request ID fixture-upload"}},
+		{"hash", "local", templateKind, 1, 1, []string{"rejected the catalog manifest or staged file hashes", "HTTP 400 (validation_error)", "request ID fixture-finalize"}},
+		{"expiry", "object", templateKind, 0, 0, []string{"catalog upload URL expired"}},
+		{"expired-signature", "object", templateKind, 0, 0, []string{"catalog upload URL expired"}},
+		{"conflict", "local", templateKind, 1, 1, []string{"HTTP 409 (template_conflict)", "request ID fixture-finalize"}},
+		{"conflict", "object", harnessConfigKind, 1, 1, []string{"HTTP 409 (harness_config_conflict)", "request ID fixture-finalize"}},
+		{"concurrent", "local", harnessConfigKind, 1, 0, []string{"catalog entry changed during staging"}},
+		{"header", "object", harnessConfigKind, 0, 0, []string{"invalid catalog upload target"}},
+		{"wrong-object", "object", templateKind, 0, 0, []string{"invalid catalog upload target"}},
+		{"wrong-host", "object", templateKind, 0, 0, []string{"invalid catalog upload target"}},
+		{"redirect", "local", templateKind, 1, 0, []string{"stage catalog file on the Hub", "HTTP 307", "redirect refused"}},
+		{"redirect", "object", harnessConfigKind, 1, 0, []string{"object storage rejected catalog staging (HTTP 307"}},
+		{"storage", "object", harnessConfigKind, 1, 0, []string{"object storage rejected catalog staging (HTTP 400"}},
+		{"readback", "object", harnessConfigKind, 1, 1, []string{"cannot verify the scoped active catalog manifest", "HTTP 403 (forbidden)", "request ID fixture-readback"}},
+		{"lost-before-commit", "object", harnessConfigKind, 1, 1, []string{"cannot verify the scoped active catalog manifest", "could not complete the HTTPS exchange"}},
 	} {
 		t.Run(tc.kind.typeName()+"/"+tc.failure+"/"+tc.mode, func(t *testing.T) {
 			f := newPublicationFixture(t, tc.kind, tc.mode)
@@ -378,12 +383,65 @@ func TestTerraformCatalogPublicationFailures(t *testing.T) {
 			f.mu.Unlock()
 			f.configure([]fixtureContentFile{text}, "")
 			output, err := f.tf.run("apply", "-no-color", "-auto-approve")
-			if err == nil || !strings.Contains(strings.Join(strings.Fields(output), " "), tc.diagnostic) {
-				t.Fatalf("expected failure containing %q, got %v\n%s", tc.diagnostic, err, output)
+			if err == nil {
+				t.Fatal("expected publication failure")
+			}
+			detail := strings.Join(strings.Fields(output), " ")
+			for _, diagnostic := range append(tc.diagnostics, "in global scope:") {
+				if !strings.Contains(detail, diagnostic) {
+					t.Errorf("publication failure lacks %q", diagnostic)
+				}
 			}
 			assertNoTransferData(t, output)
 			assertCatalogState(t, f.tf.mustRun("show", "-json"), `"content_published":false`)
 			f.checkCounts(1, 1, tc.stages, tc.finalizations)
+		})
+	}
+}
+
+func TestCatalogGCSUsesVerifiedStorageMetadata(t *testing.T) {
+	tests := []struct {
+		name, collection, layout, stored, expected string
+		id                                         catalogID
+		ok                                         bool
+	}{
+		{
+			"renamed blob", "templates", "blobs",
+			"hubs/fixture/templates/groves/" + projectID + "/original." + templateID,
+			"hubs/fixture/templates/groves/" + projectID + "/original." + templateID,
+			catalogID{catalogScope{"project", projectID}, templateID}, true,
+		},
+		{
+			"legacy clone migration", "harness-configs", "",
+			"harness-configs/users/" + userID + "/original/" + harnessID,
+			"harness-configs/users/" + userID + "/renamed." + harnessID,
+			catalogID{catalogScope{"user", userID}, harnessID}, true,
+		},
+		{
+			"foreign scope metadata", "templates", "blobs",
+			"templates/groves/" + otherID + "/original." + templateID,
+			"templates/groves/" + otherID + "/original." + templateID,
+			catalogID{catalogScope{"project", projectID}, templateID}, false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now().UTC()
+			item := catalogItem{
+				metadataFields: metadataFields{Slug: "renamed"},
+				StoragePath:    tc.stored,
+				StorageBucket:  storageBucket,
+				Layout:         tc.layout,
+			}
+			file := manifestFile{Path: "file.txt"}
+			receipt := uploadReceipt{ID: contentUploadID, URLs: []uploadURL{{
+				Path: file.Path, Method: http.MethodPut, Expires: now.Add(time.Minute),
+				URL: storageOrigin + "/" + storageBucket + "/" + tc.expected + ".staging/" + contentUploadID + "/" + file.Path + "?" + storageQuery(now),
+			}}}
+			targets, err := receipt.targets("https://hub.invalid/api/v1", tc.collection, tc.id, item, []manifestFile{file})
+			if accepted := err == nil && targets[file.Path].remote != nil; accepted != tc.ok {
+				t.Fatalf("signed target acceptance = %t, want %t: %v", accepted, tc.ok, err)
+			}
 		})
 	}
 }
@@ -403,7 +461,7 @@ func TestTerraformCatalogPartialCreateResumesWithoutNewParent(t *testing.T) {
 	}
 	withReplacement := strings.TrimSuffix(string(saved), "}\n") + "  lifecycle { create_before_destroy = true }\n}\n"
 	writeFixture(t, config, withReplacement)
-	f.tf.mustFail("Hub rejected catalog creation (HTTP 409)", "apply", "-no-color", "-auto-approve")
+	f.tf.mustFail("HTTP 409 (conflict)", "apply", "-no-color", "-auto-approve")
 	writeFixture(t, config, string(saved))
 	f.checkCounts(1, 1, 1, 1)
 	f.mu.Lock()

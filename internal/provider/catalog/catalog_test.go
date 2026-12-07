@@ -2,10 +2,13 @@ package catalog
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/signedupload"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
@@ -36,6 +40,7 @@ const (
 // Terraform launches the test binary as a protocol 6 provider.
 func TestMain(m *testing.M) {
 	if os.Getenv("SCION_F01_TEST_PROVIDER") == "1" {
+		objectStorageClient = catalogStorageFixtureClient()
 		err := providerserver.Serve(context.Background(), func() provider.Provider {
 			return testProvider{}
 		}, providerserver.ServeOpts{Address: "registry.terraform.io/local/scion"})
@@ -46,6 +51,24 @@ func TestMain(m *testing.M) {
 		return
 	}
 	os.Exit(m.Run())
+}
+
+func catalogStorageFixtureClient() *signedupload.Client {
+	addr := os.Getenv("SCION_F01_STORAGE_ADDR")
+	roots := x509.NewCertPool()
+	trusted := roots.AppendCertsFromPEM([]byte(os.Getenv("SCION_F01_STORAGE_CERT")))
+	host, _, err := net.SplitHostPort(addr)
+	loopback := err == nil && net.ParseIP(host).IsLoopback()
+	return signedupload.NewClient(&http.Transport{
+		DisableKeepAlives: true,
+		TLSClientConfig:   &tls.Config{RootCAs: roots, ServerName: host, MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, destination string) (net.Conn, error) {
+			if destination != "storage.googleapis.com:443" || !loopback || !trusted {
+				return nil, errors.New("unexpected storage fixture destination")
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		},
+	})
 }
 
 type testProvider struct{}
