@@ -64,7 +64,7 @@ func (fixtureProvider) Configure(_ context.Context, _ provider.ConfigureRequest,
 }
 
 func (fixtureProvider) DataSources(context.Context) []func() datasource.DataSource {
-	return []func() datasource.DataSource{NewAccessTokensDataSource, NewAuthIdentityDataSource, NewUserSettingsDataSource, NewAuthScopesDataSource}
+	return []func() datasource.DataSource{NewAccessTokensDataSource, NewAuthIdentityDataSource, NewUserSettingsDataSource, NewAuthScopesDataSource, NewUsersDataSource, NewUserDataSource}
 }
 
 func (fixtureProvider) Actions(context.Context) []func() action.Action {
@@ -127,7 +127,32 @@ action "scion_user_settings_set" "mine" {
 	}
 }
 
-func (fixtureProvider) Resources(context.Context) []func() resource.Resource { return nil }
+func (fixtureProvider) Resources(context.Context) []func() resource.Resource {
+	return []func() resource.Resource{NewUserResource}
+}
+
+func TestTerraformUserDoesNotAdoptProvisioningReplay(t *testing.T) {
+	write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/auth/me":
+			fmt.Fprintf(w, `{"id":%q,"principalKind":"user","credentialKind":"interactive","credentialScope":"hub"}`, callerID)
+		case "POST /api/v1/users":
+			fmt.Fprintf(w, `{"user":{"id":%q,"email":"other@example.org","status":"invited"},"created":false}`, otherID)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	write(`
+resource "scion_user" "other" {
+  email = "other@example.org"
+}
+`)
+	out, err := run("apply", "-no-color", "-auto-approve")
+	if err == nil || !strings.Contains(out, "expected HTTP 201") {
+		t.Fatalf("expected a refusal to adopt the existing user: %v\n%s", err, out)
+	}
+}
 
 func terraformFixture(t *testing.T, handler http.HandlerFunc) (writeConfig func(string), run func(...string) (string, error)) {
 	t.Helper()
