@@ -1,0 +1,33 @@
+{
+  "match": {
+    "types": ["github.pull_request.labeled"],
+    "rules": [{
+      "dialect": "cel",
+      "expr": "event.attributes.label == 'agent:review' && event.attributes.is_pull_request == 'true' && event.attributes.is_fork == 'false' && event.attributes.sender_type != 'Bot'"
+    }]
+  },
+  "subject": {"mode": "new"},
+  "form": {
+    "preset": "github.label_added",
+    "version": 1,
+    "fields": {
+      "allow_bots": false,
+      "include_forks": false,
+      "label": "agent:review",
+      "on": "pull_request",
+      "subject_mode": "new"
+    }
+  },
+  "suggested_action": {
+    "type": "dispatch_agent",
+    "template": "default",
+    "branch": "${event.attributes.head_ref}",
+    "ackComment": {"body": "Started an agent"}
+  },
+  "suggested_actions": [{
+    "type": "dispatch_agent",
+    "template": "default",
+    "branch": "${event.attributes.head_ref}",
+    "ackComment": {"body": "Started an agent"}
+  }]
+}
