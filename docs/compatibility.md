@@ -1,9 +1,19 @@
 # Scion-Versionsmatrix: U01 (Offline)
 
-Die Baseline ist [`8333e761f381d4baa0ea8019712aa76ec97ea03d`][basis] (`v0.4.0-preview.6`).
+Die Baseline ist Scion **[`v0.4.0`][stable-release]** bei [`8333e761f381d4baa0ea8019712aa76ec97ea03d`][basis].
 Der Vergleich gilt ausschließlich für [`121a72072bdd650713b7950f142608e42efd844e`][vergleich], nicht für `main` oder Nightly.
 Das Profil unter [`internal/compatibility`](../internal/compatibility) beschreibt Quellbefunde. Der Provider verwendet es nicht.
 `P` steht für `/api/v1/projects/{projectId}`.
+
+## Prüfung der Stable-Version
+
+Scion hat `v0.4.0-preview.6` am 7. Dezember 2026 unverändert als `v0.4.0` veröffentlicht. Beide Git-Tags zeigen auf denselben Commit. Der [GitHub-Vergleich][stable-compare] meldet `identical`, null Commits und null geänderte Dateien. Damit bleiben Router, Handler, DTOs, Autorisierung, Experiment-Defaults und CEL v2 unverändert. Das gilt auch für das GitHub-PR-Label-Preset, den Senderfilter und den Trigger-CRUD. Der Wechsel zwischen beiden Tags erfordert weder eine Provider-Codeänderung noch eine Terraform-State-Migration. [Release Notes][stable-notes]
+
+Das veröffentlichte Linux/amd64-Archiv stimmt mit dem SHA-256-Digest des [Release-Assets][stable-release] überein. `go version -m` weist den erwarteten Scion-Commit, `vcs.modified=false` und den Versionswert `v0.4.0` aus. Die Versionskennung kann den automatisch erkannten [Update-Kanal][version-channel] und den [Standard-Tag für Agent-Images][version-image] ändern. Sie ändert nicht den API-Vertrag des Providers.
+
+Im offiziellen Quellarchiv für `v0.4.0` bestanden die Go-Tests in `pkg/hub/trigger/github`, `pkg/triggerrule` und `pkg/hub/authzop`. Diese Tests prüfen unter anderem GitHub-Presets, CEL-Regeln und die Zuordnung von Routen zu Autorisierungsoperationen. Der Build-Nachweis gilt für das geprüfte Artefakt. Ein konkreter Hub erfordert eine separate Live-Abnahme.
+
+## Vergleich der API-Verträge
 
 | Vertrag | Baseline | Vergleichscommit |
 |---|---|---|
@@ -22,9 +32,9 @@ Das Profil unter [`internal/compatibility`](../internal/compatibility) beschreib
 
 ## Jira: Verwaltungsfläche und Trigger getrennt
 
-Preview.6 meldet bereits `webhook_url` und `webhooks_enabled` und registriert eine Route zur Secret-Rotation. Diese Verwaltungsfunktionen belegen keinen Ingress. Der Router enthält keinen Handler für die gemeldete Jira-Webhook-URL. [`JiraConfigResponse` und URL-Bildung][jira-config2] · [Hub-Router][admin2]
+Die Baseline meldet bereits `webhook_url` und `webhooks_enabled` und registriert eine Route zur Secret-Rotation. Diese Verwaltungsfunktionen belegen keinen Ingress. Der Router enthält keinen Handler für die gemeldete Jira-Webhook-URL. [`JiraConfigResponse` und URL-Bildung][jira-config2] · [Hub-Router][admin2]
 
-Die [O03-Registrierung][o03-registration] bei Provider-Commit `cf70b34a4b8166785be83511e73793753f1ab058` umfasst vier Ressourcen, vier Datenquellen und zwei Verify-Actions für die Verwaltungsfläche. Das Feld `webhooks_enabled` der Site-Ressource speichert nur den Konfigurationswert. Es schaltet in Preview.6 keinen Ingress oder Jira-Trigger frei. [O03-Schema][o03-config]
+Die [O03-Registrierung][o03-registration] bei Provider-Commit `cf70b34a4b8166785be83511e73793753f1ab058` umfasst vier Ressourcen, vier Datenquellen und zwei Verify-Actions für die Verwaltungsfläche. Das Feld `webhooks_enabled` der Site-Ressource speichert nur den Konfigurationswert. Es schaltet in der Baseline keinen Ingress oder Jira-Trigger frei. [O03-Schema][o03-config]
 
 Im Vergleichscommit kann Compile für `jira.asa_mentioned` eine fehlende `account_id` aus dem Projektlink ermitteln. Dazu muss `project_id` ein Projekt benennen, für das der Aufrufer Leserechte hat. Ohne auflösbaren Link beziehungsweise Servicekonto folgen die Feldfehler `jira_not_linked` oder `jira_asa_unavailable`. Der Resolver ändert keine gespeicherte Triggerdefinition; nach einem Kontowechsel muss der Betreiber die bestehende Regel prüfen. [Jira-Resolver][jira-resolver]
 
@@ -127,6 +137,11 @@ done
 ```
 
 [basis]: https://github.com/GoogleCloudPlatform/scion/tree/8333e761f381d4baa0ea8019712aa76ec97ea03d
+[stable-release]: https://github.com/GoogleCloudPlatform/scion/releases/tag/v0.4.0
+[stable-compare]: https://api.github.com/repos/GoogleCloudPlatform/scion/compare/v0.4.0-preview.6...v0.4.0
+[stable-notes]: https://googlecloudplatform.github.io/scion/release-notes/v0-4-0/
+[version-channel]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/update_status.go#L146-L159
+[version-image]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/image_tag.go#L34-L48
 [vergleich]: https://github.com/GoogleCloudPlatform/scion/tree/121a72072bdd650713b7950f142608e42efd844e
 [cel2]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/triggerrule/triggerrule.go#L417-L431
 [cel3]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/triggerrule/triggerrule.go#L426-L462

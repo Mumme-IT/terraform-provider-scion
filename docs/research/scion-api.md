@@ -2,7 +2,7 @@
 
 ## Stand und Quellenlage
 
-- **Baseline:** [`v0.4.0-preview.6`][baseline], Commit `8333e761f381d4baa0ea8019712aa76ec97ea03d`. Auch der Tag `v0.4.0` zeigt auf diesen Commit. Upstream listet diese beiden Tags als Preview und Stable im [Release-Index][release-index].
+- **Baseline:** [`v0.4.0`][baseline], Commit `8333e761f381d4baa0ea8019712aa76ec97ea03d`. Upstream hat `v0.4.0-preview.6` unverändert veröffentlicht. Der [Stable-Abgleich](../compatibility.md#prüfung-der-stable-version) belegt denselben Quellstand und dokumentiert die versionsabhängigen Build-Werte getrennt vom API-Vertrag. Der [Release-Index][release-index] listet beide Tags.
 - **Upstream-Vergleich:** [`main` am 7. Dezember 2026][upstream], Commit `121a72072bdd650713b7950f142608e42efd844e`. Der [Commit-Vergleich][compare] enthält 295 Commits nach der Baseline. Der ebenfalls im Release-Index gelistete [Nightly-Build `nightly-20261207`][nightly] stammt von einem anderen Commit und ist nicht der Vergleichsstand. Alle Aussagen beziehen sich auf die Baseline, sofern sie nicht ausdrücklich anders gekennzeichnet sind.
 - **Vertrag:** In beiden Git-Bäumen wurde keine eingecheckte OpenAPI- oder Swagger-Spezifikation gefunden. Scion veröffentlicht eine [versionierte API-Referenz in Markdown][api]. Sie beschreibt die wichtigsten Bereiche, deckt aber nicht den [Hub-Router][router-core] und seine Unterrouter vollständig ab. Für Pfade und Methoden sind die Registrierung und der letzte Handler maßgeblich; für Felder, Zugriff und Nebenwirkungen zusätzlich DTOs, Autorisierung, Store und Tests. Es wurde kein laufender Ziel-Hub befragt.
 

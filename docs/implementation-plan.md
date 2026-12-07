@@ -2,7 +2,7 @@
 
 **Erstes Abnahmeziel:** In einem bereits angebundenen Projekt erzeugt ein mit Terraform verwalteter PR-Label-Trigger für den freigegebenen GitHub-Sender genau einen nachweisbaren Agenten aus dem vorhandenen Template. Ein grüner Plan, ein akzeptierter Webhook oder eine Simulation allein reichen nicht. Das Projekt, die App, ihre Installation, das Routing und das Template bleiben in diesem Schritt beim bisherigen Eigentümer.
 
-Die [Provider-Spezifikation](provider-spec.md) bestimmt Schema, Eigentum, Betriebsgrenzen und [Abdeckung](provider-spec.md#abdeckungsmatrix). Der [Recherchebericht](research/scion-api.md) verweist auf die Handler und nennt die Grenzen der vorhandenen Tests. Basis jedes Baseline-Tests ist [`8333e761f381d4baa0ea8019712aa76ec97ea03d`][basis] (`v0.4.0-preview.6`). Dieser Plan beschreibt künftige Arbeit; er enthält keine durchgeführten Live-Tests und keine Termine, die Zugriff auf einen Ziel-Hub voraussetzen.
+Die [Provider-Spezifikation](provider-spec.md) bestimmt Schema, Eigentum, Betriebsgrenzen und [Abdeckung](provider-spec.md#abdeckungsmatrix). Der [Recherchebericht](research/scion-api.md) verweist auf die Handler und nennt die Grenzen der vorhandenen Tests. Basis jedes Baseline-Tests ist [`8333e761f381d4baa0ea8019712aa76ec97ea03d`][basis] (`v0.4.0`, derselbe Commit wie `v0.4.0-preview.6`). Dieser Plan beschreibt künftige Arbeit; er enthält keine durchgeführten Live-Tests und keine Termine, die Zugriff auf einen Ziel-Hub voraussetzen.
 
 ## Reihenfolge und Arbeitsweise
 

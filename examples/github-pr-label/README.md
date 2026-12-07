@@ -8,7 +8,7 @@ Der Agent verwendet die literale ID des vorhandenen Templates und ein GitHub-Tok
 
 ## Voraussetzungen
 
-- Terraform Core ≥ 1.11 und ein Build von `mumme-it/scion`, der die Datenquellen und `scion_trigger` aus dem Beispiel bereitstellt. Das Beispiel benötigt keine Terraform Actions. Optionale Terraform Actions für Pause und Resume setzen Core ≥ 1.14 voraus. Für die Abnahme den Provider-Build und den Ziel-Hub gegen die [Scion-Baseline](../../docs/provider-spec.md) prüfen.
+- Terraform Core ≥ 1.11 und ein Build von `mumme-it/scion`, der die Datenquellen und `scion_trigger` aus dem Beispiel bereitstellt. Das Beispiel benötigt keine Terraform Actions. Optionale Terraform Actions für Pause und Resume setzen Core ≥ 1.14 voraus. Referenz ist [Scion `v0.4.0`](../../docs/compatibility.md#prüfung-der-stable-version). Für die Abnahme den Provider-Build und den tatsächlich ausgerollten Hub prüfen.
 - Ein vorhandenes Projekt mit dem erwarteten GitHub-Remote und ein aktives globales oder projektgebundenes Agent-Template. Der Template-Lookup verwendet die Projekt-ID in beiden Fällen. Ein namensgleiches Template in einem anderen Scope ist kein Ersatz. Der Runtime Broker muss die Event-Datei für den Agenten bereitstellen.
 - Der Betreiber aktiviert `hub.triggers` und `hub.github_triggers`. Er richtet die GitHub App mit erreichbarem HTTPS-Ingress ein und gibt das Repository in der Installation frei.
 - `scion_project_github_trigger_settings` prüft lesend CEL, Preset, Projektbindung, Repository, Installation, Berechtigungsmetadaten und Routing. Der Trigger bezieht seine Projekt-ID aus diesem Lookup. Ein Fehler im Lookup blockiert den Plan. Die Prüfung belegt weder Trigger-Schreibrechte noch Token-Ausstellung, Webhook-Zustellung oder einen Laufzeitstart.

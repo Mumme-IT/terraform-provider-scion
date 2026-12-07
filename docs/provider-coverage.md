@@ -2,7 +2,7 @@
 
 **Arbeitsstand:** Inventar des Provider-Stands und lokale Prüfanleitung für U02. Die gebaute Binary registriert 41 Ressourcen und 113 Datenquellen auf beiden Prüfpins. Terraform 1.14.9 zeigt zusätzlich 35 Actions. Terraform 1.11.4 zeigt keine Actions. Die genannten Vertragsfälle beschreiben Testcode und sind kein Laufprotokoll. Die Freigabeentscheidung und der Nachweis am Ziel-Hub stehen aus.
 
-Der Baseline-Vertrag bezieht sich auf Scion `v0.4.0-preview.6` bei `8333e761f381d4baa0ea8019712aa76ec97ea03d`. Die [API-Recherche](research/scion-api.md#api-fläche-der-baseline) beschreibt die Routerfamilien. Die [Provider-Spezifikation](provider-spec.md#abdeckungsmatrix) ist das Zielinventar. Die Plan-IDs unten verweisen auf den [Umsetzungsplan](implementation-plan.md).
+Der Baseline-Vertrag bezieht sich auf [Scion `v0.4.0`](compatibility.md#prüfung-der-stable-version) bei `8333e761f381d4baa0ea8019712aa76ec97ea03d`, demselben Commit wie `v0.4.0-preview.6`. Die [API-Recherche](research/scion-api.md#api-fläche-der-baseline) beschreibt die Routerfamilien. Die [Provider-Spezifikation](provider-spec.md#abdeckungsmatrix) ist das Zielinventar. Die Plan-IDs unten verweisen auf den [Umsetzungsplan](implementation-plan.md).
 
 ## Evidenzstufen
 

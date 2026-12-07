@@ -2,7 +2,7 @@
 
 **Ziel:** Die dauerhafte Konfiguration des Scion Hub soll sich deklarativ verwalten lassen. Der erste nutzbare Umfang ist **ein GitHub-Trigger in einem vorhandenen Projekt mit einem vorhandenen Template**. Er soll genau dann einen Agenten starten, wenn der freigegebene Sender einem PR das konfigurierte Label hinzufügt. Weder die GitHub App noch das Projekt werden dafür in Terraform übernommen.
 
-Dies ist der Zielvertrag, keine Ankündigung bereits implementierter Typen. Die [API-Recherche](research/scion-api.md) enthält den Befund pro Handler; der [Umsetzungsplan](implementation-plan.md) nennt Reihenfolge und Abnahme. Maßgeblich ist [`v0.4.0-preview.6` bei `8333e761f381d4baa0ea8019712aa76ec97ea03d`][basis]. Scion hat für diesen Stand keine vollständige OpenAPI-Beschreibung. Pfade unten sind relativ zu `/api/v1`, `P` steht für `/projects/{projectId}`. Aussagen über einen laufenden Ziel-Hub bedürfen eines eigenen Nachweises.
+Dies ist der Zielvertrag, keine Ankündigung bereits implementierter Typen. Die [API-Recherche](research/scion-api.md) enthält den Befund pro Handler; der [Umsetzungsplan](implementation-plan.md) nennt Reihenfolge und Abnahme. Maßgeblich ist [`v0.4.0` bei `8333e761f381d4baa0ea8019712aa76ec97ea03d`][basis]. Der [Stable-Abgleich](compatibility.md#prüfung-der-stable-version) bestätigt denselben API-Vertrag wie `v0.4.0-preview.6`. Scion hat für diesen Stand keine vollständige OpenAPI-Beschreibung. Pfade unten sind relativ zu `/api/v1`, `P` steht für `/projects/{projectId}`. Aussagen über einen laufenden Ziel-Hub bedürfen eines eigenen Nachweises.
 
 ## Erster Durchstich: PR-Label mit festem Absender
 
