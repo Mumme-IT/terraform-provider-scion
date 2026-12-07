@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/adminsettings"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/broker"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/catalog"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/credentials"
@@ -36,6 +37,11 @@ import (
 
 func (*scionProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
+		adminsettings.NewAdminIntegrationsDataSource,
+		adminsettings.NewMaintenanceStatusDataSource,
+		adminsettings.NewProjectDefaultsDataSource,
+		adminsettings.NewServerConfigSchemaDataSource,
+		adminsettings.NewServerConfigSectionDataSource,
 		broker.NewRuntimeBrokerDataSource,
 		broker.NewRuntimeBrokersDataSource,
 		catalog.NewCatalogDiscoveryDataSource,
@@ -104,6 +110,9 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 
 func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
+		adminsettings.NewAllowListEntryResource,
+		adminsettings.NewLifecycleHookResource,
+		adminsettings.NewServerConfigSectionResource,
 		broker.NewProjectProviderResource,
 		catalog.NewHarnessConfigResource,
 		catalog.NewTemplateResource,
