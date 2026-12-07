@@ -17,9 +17,26 @@ variable "project_id" {
 }
 
 variable "template_id" {
-  description = "ID des vorhandenen, im Zielprojekt nutzbaren Agent-Templates."
+  description = "UUID des vorhandenen globalen oder projektgebundenen Agent-Templates."
   type        = string
   nullable    = false
+}
+
+variable "repository" {
+  description = "Erwartetes GitHub-Repository im Format owner/repo."
+  type        = string
+  nullable    = false
+}
+
+variable "installation_id" {
+  description = "Numerische ID der erwarteten GitHub-App-Installation."
+  type        = number
+  nullable    = false
+
+  validation {
+    condition     = var.installation_id > 0 && var.installation_id <= 9223372036854775807 && floor(var.installation_id) == var.installation_id
+    error_message = "installation_id muss eine ganze Zahl zwischen 1 und 9223372036854775807 sein."
+  }
 }
 
 variable "sender_id" {
@@ -38,7 +55,14 @@ data "scion_project" "target" {
 }
 
 data "scion_template" "review" {
-  id = var.template_id
+  id         = var.template_id
+  project_id = data.scion_project.target.id
+}
+
+data "scion_project_github_trigger_settings" "target" {
+  project_id      = data.scion_project.target.id
+  repository      = var.repository
+  installation_id = var.installation_id
 }
 
 data "scion_trigger_preset" "pr_label" {
@@ -53,7 +77,7 @@ data "scion_trigger_preset" "pr_label" {
 }
 
 resource "scion_trigger" "review" {
-  project_id = data.scion_project.target.id
+  project_id = data.scion_project_github_trigger_settings.target.id
   name       = "pr-label-review"
   source     = { kind = "github" }
 

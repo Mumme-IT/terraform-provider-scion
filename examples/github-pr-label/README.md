@@ -4,13 +4,14 @@ Das Beispiel verwaltet den Trigger `pr-label-review` in einem vorhandenen Scion-
 
 Der Agent verwendet die literale ID des vorhandenen Templates und ein GitHub-Token der Installation. Der feste Task liest den Kontext aus `SCION_TRIGGER_EVENT_FILE`. Die Definition enthält weder einen Checkout des PR-Branches noch einen Kommentar. Weil die Sender-Regel die Preset-Regeln ergänzt, bleibt `match.form` ungesetzt. GitHub App, Installation, Projekt, Routing und Template bleiben beim Betreiber.
 
-**Stand:** Das Beispiel folgt dem [Zielvertrag](../../docs/provider-spec.md#geplanter-terraform-vertrag). Die abschließende Prüfung mit `terraform validate` setzt den integrierten Provider aus T02, T03 und T04 voraus. Dieses Beispiel belegt keinen Live-Lauf und erteilt keine Freigabe nach T08.
+**Stand:** Das Beispiel nutzt die integrierten Lookups aus T02 und das Preset aus T03. Die abschließende Prüfung mit `terraform validate` folgt nach der Integration von T04. Automatisierte E2E-Tests sind zunächst zurückgestellt; der Betreiber prüft den Trigger selbst an einem Projekt. Dieses Beispiel belegt keinen Live-Lauf und erteilt keine Freigabe nach T08.
 
 ## Voraussetzungen
 
-- Terraform ≥ 1.11 und ein geprüfter Build von `mumme-it/scion`, der die drei Datenquellen und `scion_trigger` aus dem Beispiel bereitstellt. Für die Abnahme den Provider-Build und den Ziel-Hub gegen die [Scion-Baseline](../../docs/provider-spec.md) prüfen.
-- Ein vorhandenes Projekt mit dem erwarteten GitHub-Remote und ein fertiges, für das Projekt nutzbares Agent-Template. Die IDs und den Template-Scope lesend prüfen. Ein namensgleiches Template in einem anderen Scope ist kein Ersatz. Der Runtime Broker muss die Event-Datei für den Agenten bereitstellen.
-- Der Betreiber aktiviert `hub.triggers` und `hub.github_triggers`. Er richtet die GitHub App mit erreichbarem HTTPS-Ingress ein und gibt das Repository in der Installation frei. Vor dem Apply die GitHub-Presets, Projektdialekte, Projektbindung (`GET /api/v1/projects/{id}/github`) und das Routing (`GET /api/v1/projects/{id}/trigger-sources/github`) lesend prüfen. Repository, Installation, Autorisierung, effektive Rechte und eindeutiges Routing müssen zum Zielprojekt passen. Ein lesbares Preset allein reicht nicht.
+- Terraform Core ≥ 1.11 und ein Build von `mumme-it/scion`, der die Datenquellen und `scion_trigger` aus dem Beispiel bereitstellt. Das Beispiel benötigt keine Terraform Actions. Optionale Terraform Actions für Pause und Resume setzen Core ≥ 1.14 voraus. Für die Abnahme den Provider-Build und den Ziel-Hub gegen die [Scion-Baseline](../../docs/provider-spec.md) prüfen.
+- Ein vorhandenes Projekt mit dem erwarteten GitHub-Remote und ein aktives globales oder projektgebundenes Agent-Template. Der Template-Lookup verwendet die Projekt-ID in beiden Fällen. Ein namensgleiches Template in einem anderen Scope ist kein Ersatz. Der Runtime Broker muss die Event-Datei für den Agenten bereitstellen.
+- Der Betreiber aktiviert `hub.triggers` und `hub.github_triggers`. Er richtet die GitHub App mit erreichbarem HTTPS-Ingress ein und gibt das Repository in der Installation frei.
+- `scion_project_github_trigger_settings` prüft lesend CEL, Preset, Projektbindung, Repository, Installation, Berechtigungsmetadaten und Routing. Der Trigger bezieht seine Projekt-ID aus diesem Lookup. Ein Fehler im Lookup blockiert den Plan. Die Prüfung belegt weder Trigger-Schreibrechte noch Token-Ausstellung, Webhook-Zustellung oder einen Laufzeitstart.
 - Das Benutzer-Credential für CI hat die erforderlichen Leserechte sowie `trigger.list`, `trigger.read`, `trigger.create`, `trigger.update` und `trigger.delete`. Der Dispatch braucht `agent.create` und das Recht, die wirksame Agent-Rolle zu delegieren. App-Adminrechte sind dafür nicht vorausgesetzt.
 
 ## Plan, Apply und Refresh
@@ -20,7 +21,9 @@ Im Verzeichnis `examples/github-pr-label` arbeiten. `SCION_ENDPOINT` auf die HTT
 | Terraform-Eingabe | Wert |
 |---|---|
 | `TF_VAR_project_id` | UUID des geprüften Zielprojekts |
-| `TF_VAR_template_id` | ID des geprüften Agent-Templates |
+| `TF_VAR_template_id` | UUID des aktiven globalen oder projektgebundenen Agent-Templates |
+| `TF_VAR_repository` | Erwartetes GitHub-Repository als `owner/repo`, ohne URL |
+| `TF_VAR_installation_id` | Erwartete GitHub-App-Installations-ID als positive Ganzzahl bis `9223372036854775807` |
 | `TF_VAR_sender_id` | Positive numerische GitHub-Benutzer-ID des freigegebenen Senders, z. B. `12345678` |
 
 Die folgenden Schritte sind für die geschützte Umgebung vorgesehen. Provider und Version müssen dort aus der freigegebenen Quelle verfügbar sein. State verschlüsselt und zugriffsbeschränkt ablegen. Gespeicherte Pläne im geschützten Arbeitsbereich behalten.
@@ -33,7 +36,7 @@ terraform plan -out=create.tfplan
 
 **Die Anlage ist sofort aktiv.** Die Baseline kann keinen pausierten Trigger anlegen. Ein nachträgliches Pausieren schließt das aktive Zeitfenster nicht. Wenn bereits das erste aktive Zeitfenster unzulässig ist, den Create nicht anwenden.
 
-Den gespeicherten Plan prüfen: Für die Neuanlage muss er genau einen Add für `scion_trigger.review` zeigen. Prüfen, dass `match.types` nur `github.pull_request.labeled` enthält, die erste Regel das Label-Delta sowie PR-, Fork- und Bot-Merkmale prüft und die zweite Regel nur die freigegebene Sender-ID zulässt. Außerdem Template-ID, Projekt und die einzelne Dispatch-Aktion prüfen. Erst nach Freigabe exakt diesen Plan mit State-Lock und derselben Hub- und Berechtigungsgrenze anwenden.
+Den gespeicherten Plan prüfen: Für die Neuanlage muss er genau einen Add für `scion_trigger.review` zeigen. Prüfen, dass `match.types` nur `github.pull_request.labeled` enthält, die erste Regel das Label-Delta sowie PR-, Fork- und Bot-Merkmale prüft und die zweite Regel nur die freigegebene Sender-ID zulässt. Außerdem Template-ID, Projekt und die einzelne Dispatch-Aktion prüfen. Erst nach Freigabe exakt diesen Plan mit State-Lock und derselben Hub- und Berechtigungsgrenze anwenden. Ein gespeicherter Plan garantiert keine erneute Readiness-Abfrage beim Apply. Wenn sich Bindung, Routing oder Rechte seit dem Plan geändert haben, neu planen und erneut freigeben.
 
 ```sh
 terraform apply create.tfplan
@@ -71,9 +74,9 @@ Beide Platzhalter durch kanonische UUIDs ersetzen. Triggername, Delivery-GUID un
 
 Ein Entzug des Repository-Zugriffs kann den Trigger als `paused` mit Grund `source_deleted` zurücklassen. Den Zugriff außerhalb von Terraform klären. Die Wiederherstellung des Zugriffs hebt die Pause nicht auf. Resume ist ein eigener, ausdrücklich freizugebender Betriebsschritt mit erneuter Quellen- und Rechteprüfung.
 
-## Getrennte, geschützte Sandbox-Abnahme
+## Manueller Projektcheck und spätere Sandbox-Abnahme
 
-Unprivilegierte PR-Jobs verwenden nur lokale Fixtures. Die Sandbox-Abnahme erfordert T05 und T07, eine freigegebene Sandbox mit dediziertem Repository und einen geschützten Job mit kurzlebigem, begrenztem Credential.
+Den manuellen Projektcheck nur in einem freigegebenen Projekt ausführen. Unprivilegierte PR-Jobs verwenden nur lokale Fixtures. Für die spätere T08-Abnahme bleiben T05 und T07 sowie eine getrennte Sandbox mit dediziertem Repository und geschütztem Job erforderlich. Nur kurzlebige, begrenzte Credentials verwenden. Die folgenden Prüfschritte beschreiben diese spätere Abnahme; sie wurden hier nicht ausgeführt.
 
 1. Create, Readback und einen zweiten leeren Plan nachweisen. Den Trigger in einen isolierten State importieren und den bisherigen schreibenden Lauf gesperrt halten.
 2. Eine externe CEL-Änderung im regulären Plan nachweisen. Die Korrektur mit der zum Plan gehörenden Revision anwenden. Mit einem veralteten Plan separat nachweisen, dass keine neuere Definition überschrieben wird.
