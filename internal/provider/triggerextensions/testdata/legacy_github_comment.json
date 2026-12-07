@@ -1,0 +1,7 @@
+{
+  "action": {
+    "type": "github.comment",
+    "body": "Thanks for opening this issue!",
+    "target": "event"
+  }
+}

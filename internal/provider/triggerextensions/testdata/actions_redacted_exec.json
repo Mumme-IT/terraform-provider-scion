@@ -1,0 +1,6 @@
+{
+  "actions": [
+    {"type":"message","agentId":"agent-1","agentName":"lead","message":"notify"},
+    {"type":"exec","agentId":"agent-1","agentName":"lead","timeoutSeconds":15,"contextAttributes":["action"],"commandRedacted":true,"argc":1,"commandSha256":"8894cdad26ef749f311249c169d54f2f48118502d7fdacfad532d5d190fb98ff"}
+  ]
+}

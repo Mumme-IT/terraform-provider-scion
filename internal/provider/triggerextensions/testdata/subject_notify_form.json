@@ -1,0 +1,19 @@
+{
+  "subject": {"mode":"reuse","dialect":"cel","coalesce_window":"30s"},
+  "notify": {"onOutcomes":["failed","refused","expired"],"userNotice":true,"agentId":"agent-1","agentName":"lead"},
+  "match": {
+    "form": {
+      "preset": "github.pr_updated",
+      "version": 1,
+      "fields": {
+        "allow_bots": false,
+        "allowed_associations": ["OWNER","MEMBER","COLLABORATOR"],
+        "base_branches": ["default"],
+        "coalesce_window": "30s",
+        "include_drafts": false,
+        "include_forks": false,
+        "subject_mode": "reuse"
+      }
+    }
+  }
+}

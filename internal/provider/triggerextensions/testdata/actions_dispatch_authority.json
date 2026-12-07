@@ -1,0 +1,30 @@
+{
+  "actions": [
+    {
+      "type": "dispatch_agent",
+      "agentName": "pr-review",
+      "template": "code-reviewer",
+      "task": "Review opened PR",
+      "branch": "main",
+      "labels": {"category":"review"},
+      "nameConflict": "skip",
+      "githubToken": "installation",
+      "agentRole": "baseline",
+      "agentRoleSource": "installation_default",
+      "effectiveAgentRole": "readonly",
+      "reuseMessage": "Review updated PR",
+      "ackComment": {"body":"Started **${result.agent_name}**."},
+      "untrustedVars": ["event.attributes.title"]
+    },
+    {
+      "type": "dispatch_agent",
+      "template": "default",
+      "task": "Open a draft review",
+      "githubToken": "user_preferred",
+      "agentRole": "none",
+      "agentRoleSource": "explicit",
+      "effectiveAgentRole": "none",
+      "noAuth": true
+    }
+  ]
+}
