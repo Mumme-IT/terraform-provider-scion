@@ -73,7 +73,7 @@ func (*scheduleResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 	for _, name := range metadataCounters {
 		attrs[name] = schema.Int64Attribute{Computed: true}
 	}
-	for _, name := range []string{"hub_endpoint", "principal_id", "principal_kind"} {
+	for _, name := range []string{"hub_fingerprint", "principal_fingerprint", "principal_kind"} {
 		attrs[name] = schema.StringAttribute{Computed: true}
 	}
 	attrs["project_id"] = schema.StringAttribute{

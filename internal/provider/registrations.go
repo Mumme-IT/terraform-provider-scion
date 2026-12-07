@@ -14,6 +14,7 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/project"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/quota"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/ruleproposal"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/schedule"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/scim"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/serviceaccount"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/trigger"
@@ -66,6 +67,9 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		quota.NewUsageDataSource,
 		ruleproposal.NewDetailDataSource,
 		ruleproposal.NewListDataSource,
+		schedule.NewDataSource,
+		schedule.NewHistoryDataSource,
+		schedule.NewListDataSource,
 		scim.NewConfigDataSource,
 		scim.NewSCMProvidersDataSource,
 		scim.NewTokensDataSource,
@@ -94,6 +98,7 @@ func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 		project.NewResource,
 		quota.NewEntitlementResource,
 		quota.NewLimitResource,
+		schedule.NewResource,
 		serviceaccount.NewResource,
 		trigger.NewResource,
 		webhook.NewResource,
@@ -108,6 +113,9 @@ func (*scionProvider) Actions(context.Context) []func() action.Action {
 		ruleproposal.NewApprove,
 		ruleproposal.NewReject,
 		ruleproposal.NewWithdraw,
+		schedule.NewPauseAction,
+		schedule.NewResumeAction,
+		schedule.NewRunAction,
 		scim.NewConfigSetAction,
 		scim.NewTokenRevokeAction,
 		serviceaccount.NewVerifyAction,

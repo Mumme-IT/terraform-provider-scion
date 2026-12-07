@@ -31,6 +31,9 @@ type APIError struct {
 	// ResourceNotFound matches the generic pinned store error, excluding route and parent errors.
 	// Callers must still establish that their handler does not mask the item's absence.
 	ResourceNotFound bool
+	// ScheduleNotFound matches the schedule item error for non-agent callers.
+	// Confirm the caller and project independently before treating it as absence.
+	ScheduleNotFound bool
 }
 
 func (e *APIError) Error() string {
@@ -91,6 +94,7 @@ func (c *Client) apiError(method string, response Response, resp *http.Response)
 				apiError.TriggerNotFound = message == "Trigger not found"
 				apiError.WebhookEndpointNotFound = message == "webhook endpoint not found"
 				apiError.ResourceNotFound = message == "Resource not found"
+				apiError.ScheduleNotFound = message == "Schedule not found"
 			}
 		}
 	}

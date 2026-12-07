@@ -2,6 +2,8 @@ package schedule
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 
@@ -10,19 +12,18 @@ import (
 )
 
 type binding struct {
-	Endpoint  types.String `tfsdk:"hub_endpoint"`
-	Principal types.String `tfsdk:"principal_id"`
+	Endpoint  types.String `tfsdk:"hub_fingerprint"`
+	Principal types.String `tfsdk:"principal_fingerprint"`
 	Kind      types.String `tfsdk:"principal_kind"`
 }
 
 func currentBinding(ctx context.Context, client *hub.Client, project string, prior *binding) (binding, error) {
 	// The provider binds state to the normalized HTTPS API base, never to the
 	// token or display name. Missing capability means no scoped mutation.
-	bound, ok := any(client).(interface{ Endpoint() string })
-	if client == nil || !ok || bound.Endpoint() == "" {
+	if client == nil {
 		return binding{}, errors.New("the Hub client cannot identify its configured API base")
 	}
-	result := binding{Endpoint: types.StringValue(bound.Endpoint())}
+	result := binding{Endpoint: types.StringValue(client.EndpointFingerprint())}
 	if prior != nil && !prior.Endpoint.Equal(result.Endpoint) {
 		return binding{}, errors.New("the Hub API base differs from the one recorded in state")
 	}
@@ -36,7 +37,9 @@ func currentBinding(ctx context.Context, client *hub.Client, project string, pri
 	if caller.ID == "" || (caller.Kind != "user" && caller.Kind != "dev") {
 		return binding{}, errors.New("schedule management requires an identifiable Hub user with project-wide row visibility")
 	}
-	result.Principal, result.Kind = types.StringValue(caller.ID), types.StringValue(caller.Kind)
+	principalHash := sha256.Sum256([]byte(caller.ID))
+	result.Principal = types.StringValue(hex.EncodeToString(principalHash[:]))
+	result.Kind = types.StringValue(caller.Kind)
 	if prior != nil && (!prior.Principal.Equal(result.Principal) || !prior.Kind.Equal(result.Kind)) {
 		return binding{}, errors.New("the authenticated Hub principal differs from the one recorded in state")
 	}
@@ -58,11 +61,7 @@ func currentBinding(ctx context.Context, client *hub.Client, project string, pri
 // cannot distinguish a hidden schedule from a missing one.
 func confirmAbsent(ctx context.Context, client *hub.Client, a address, itemError error) error {
 	var apiErr *hub.APIError
-	if !errors.As(itemError, &apiErr) || apiErr.StatusCode != http.StatusNotFound || apiErr.Code != "not_found" {
-		return itemError
-	}
-	classified, ok := any(apiErr).(interface{ IsScheduleNotFound() bool })
-	if !ok || !classified.IsScheduleNotFound() {
+	if !errors.As(itemError, &apiErr) || !apiErr.ScheduleNotFound {
 		return itemError
 	}
 	items, scope, err := listSchedules(ctx, client, address{project: a.project}, "")
