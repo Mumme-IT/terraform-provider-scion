@@ -4,10 +4,13 @@ import (
 	"context"
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/experiments"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/githubapp"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/health"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/lookups"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/scim"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/serviceaccount"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/trigger"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/triggeraction"
 	"github.com/hashicorp/terraform-plugin-framework/action"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -21,6 +24,10 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 	return []func() datasource.DataSource{
 		experiments.NewAdminDataSource,
 		experiments.NewDataSource,
+		githubapp.NewAppDataSource,
+		githubapp.NewInstallationDataSource,
+		githubapp.NewInstallationReportDataSource,
+		githubapp.NewInstallationsDataSource,
 		health.NewAdminHealthDataSource,
 		health.NewHubReadinessDataSource,
 		health.NewOIDCDiscoveryDataSource,
@@ -33,19 +40,25 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		scim.NewConfigDataSource,
 		scim.NewSCMProvidersDataSource,
 		scim.NewTokensDataSource,
+		serviceaccount.NewDataSource,
 	}
 }
 
 func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		experiments.NewOverrideResource,
+		serviceaccount.NewResource,
+		trigger.NewResource,
 	}
 }
 
 func (*scionProvider) Actions(context.Context) []func() action.Action {
 	return []func() action.Action{
+		githubapp.NewDiscoverInstallationsAction,
+		githubapp.NewSyncPermissionsAction,
 		scim.NewConfigSetAction,
 		scim.NewTokenRevokeAction,
+		serviceaccount.NewVerifyAction,
 		triggeraction.NewPause,
 		triggeraction.NewResume,
 	}

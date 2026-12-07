@@ -35,10 +35,7 @@ func (r *triggerResource) Configure(_ context.Context, req resource.ConfigureReq
 		resp.Diagnostics.AddError("Scion trigger client unavailable", "Expected a configured Scion Hub client.")
 		return
 	}
-	r.api = triggerAPI{client: client}
-	if endpoint, ok := req.ProviderData.(interface{ Endpoint() string }); ok {
-		r.api.namespace = namespaceFingerprint(endpoint.Endpoint())
-	}
+	r.api = triggerAPI{client: client, namespace: namespaceFingerprint(client.Endpoint())}
 }
 
 func (r *triggerResource) ready(diagnostics *diag.Diagnostics) bool {

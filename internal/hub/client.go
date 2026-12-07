@@ -70,6 +70,11 @@ func NewWithRootCAs(endpoint, token string, roots *x509.CertPool) (*Client, erro
 	return &Client{base: base, token: token, http: client}, nil
 }
 
+// Endpoint returns the normalized API base URL without credentials.
+func (c *Client) Endpoint() string {
+	return c.base.String()
+}
+
 func apiBase(endpoint string) (url.URL, error) {
 	base, err := url.Parse(endpoint)
 	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil ||
