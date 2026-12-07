@@ -64,7 +64,10 @@ func (fixtureProvider) Configure(_ context.Context, _ provider.ConfigureRequest,
 }
 
 func (fixtureProvider) DataSources(context.Context) []func() datasource.DataSource {
-	return []func() datasource.DataSource{NewAccessTokensDataSource, NewAuthIdentityDataSource, NewUserSettingsDataSource, NewAuthScopesDataSource, NewUsersDataSource, NewUserDataSource}
+	return []func() datasource.DataSource{
+		NewAccessTokensDataSource, NewAuthIdentityDataSource, NewUserSettingsDataSource, NewAuthScopesDataSource,
+		NewUsersDataSource, NewUserDataSource, NewGroupsDataSource, NewGroupDataSource,
+	}
 }
 
 func (fixtureProvider) Actions(context.Context) []func() action.Action {
@@ -128,7 +131,54 @@ action "scion_user_settings_set" "mine" {
 }
 
 func (fixtureProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{NewUserResource}
+	return []func() resource.Resource{NewUserResource, NewGroupResource}
+}
+
+func TestTerraformGroupsKeepNamesSeparateAndRefuseSlugFallback(t *testing.T) {
+	write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		group := func(id, slug string) string {
+			return fmt.Sprintf(`{"id":%q,"slug":%q,"groupType":"explicit","name":"Identical","_capabilities":{"actions":["read"]}}`, id, slug)
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/groups":
+			if r.URL.Query().Get("search") != "Identical" {
+				t.Error("search filter was lost")
+			}
+			switch r.URL.Query().Get("cursor") {
+			case "":
+				fmt.Fprintf(w, `{"groups":[%s],"nextCursor":"opaque+/="}`, group(callerID, "first"))
+			case "opaque+/=":
+				fmt.Fprintf(w, `{"groups":[%s]}`, group(otherID, "second"))
+			default:
+				t.Error("cursor altered")
+			}
+		case "GET /api/v1/groups/" + callerID:
+			fmt.Fprintln(w, group(otherID, callerID))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	write(`
+data "scion_groups" "all" {
+  search = "Identical"
+}
+output "group_ids" {
+  value = [for group in data.scion_groups.all.items : group.id]
+}
+`)
+	out, err := run("plan", "-no-color")
+	if err != nil || !strings.Contains(out, callerID) || !strings.Contains(out, otherID) {
+		t.Fatalf("expected both group IDs: %v\n%s", err, out)
+	}
+	write(fmt.Sprintf(`data "scion_group" "one" {
+  id = %q
+}
+`, callerID))
+	out, err = run("plan", "-no-color")
+	if err == nil || !strings.Contains(out, "requested group ID") {
+		t.Fatalf("expected refusal to resolve a different ID as a slug: %v\n%s", err, out)
+	}
 }
 
 func TestTerraformUserDoesNotAdoptProvisioningReplay(t *testing.T) {
