@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/lookups"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
 	"github.com/hashicorp/terraform-plugin-framework/action"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -14,6 +15,10 @@ import (
 
 func (*scionProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
+		lookups.NewProject,
+		lookups.NewProjectGitHub,
+		lookups.NewProjectGitHubTriggerSettings,
+		lookups.NewTemplate,
 		preset.NewDataSource,
 	}
 }
