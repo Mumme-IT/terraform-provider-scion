@@ -75,6 +75,7 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		gitssh.NewKnownHostsDataSource,
 		health.NewAdminHealthDataSource,
 		health.NewHubReadinessDataSource,
+		health.NewMessagingCapabilitiesDataSource,
 		health.NewOIDCDiscoveryDataSource,
 		health.NewPublicSettingsDataSource,
 		identity.NewAccessTokensDataSource,
