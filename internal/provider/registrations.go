@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/accessconstraint"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/adminsettings"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/agent"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/broker"
@@ -43,6 +44,8 @@ import (
 
 func (*scionProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
+		accessconstraint.NewAccessConstraintAuditDataSource,
+		accessconstraint.NewAccessConstraintsDataSource,
 		adminsettings.NewAdminIntegrationsDataSource,
 		adminsettings.NewMaintenanceStatusDataSource,
 		adminsettings.NewProjectDefaultsDataSource,
