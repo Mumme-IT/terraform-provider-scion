@@ -1,0 +1,9 @@
+{
+  "match": {
+    "rules": [
+      {"dialect": "cel", "expr": "'sender_id' in event.attributes"},
+      {"dialect": "cel", "expr": "event.attributes.label == 'agent:review'"}
+    ]
+  },
+  "expectedRevision": 3
+}

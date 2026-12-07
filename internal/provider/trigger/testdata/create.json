@@ -1,0 +1,16 @@
+{
+  "name": "pr-review",
+  "source": {"kind": "github", "id": ""},
+  "match": {
+    "types": ["github.issues.labeled", "github.pull_request.labeled"],
+    "rules": [
+      {"dialect": "cel", "expr": "event.attributes.label == 'agent:review'"},
+      {"dialect": "cel", "expr": "'sender_id' in event.attributes"}
+    ]
+  },
+  "subject": {"mode": "new"},
+  "actions": [
+    {"type": "dispatch_agent", "template": "pr-review", "task": "Review the pull request.", "githubToken": "installation"},
+    {"type": "dispatch_agent", "template": "record-review", "task": "Record the review.", "githubToken": "user_preferred", "agentRole": "readonly"}
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "id": "45ed75ac-4593-4f4b-938b-6307a0e12d3a",
+  "projectId": "628217eb-77ca-4563-8576-5e39e8cd399e",
+  "name": "pr-review",
+  "description": "Review requests",
+  "source": {"kind": "github", "id": ""},
+  "match": {
+    "types": ["github.pull_request.labeled"],
+    "rules": [
+      {"dialect": "cel", "expr": "event.attributes.label == 'agent:review' && event.attributes.is_pull_request == 'true' && event.attributes.is_fork == 'false' && event.attributes.sender_type != 'Bot'"}
+    ],
+    "dialect": "cel",
+    "expr": "event.attributes.label == 'agent:review' && event.attributes.is_pull_request == 'true' && event.attributes.is_fork == 'false' && event.attributes.sender_type != 'Bot'",
+    "form": {
+      "preset": "github.label_added",
+      "version": 1,
+      "fields": {
+        "allow_bots": false,
+        "include_forks": false,
+        "label": "agent:review",
+        "on": "pull_request",
+        "subject_mode": "new"
+      }
+    }
+  },
+  "action": {
+    "type": "dispatch_agent", "template": "pr-review", "task": "Review the pull request.",
+    "githubToken": "installation", "agentRole": "baseline",
+    "agentRoleSource": "installation_default", "effectiveAgentRole": "readonly"
+  },
+  "actions": [{
+    "type": "dispatch_agent", "template": "pr-review", "task": "Review the pull request.",
+    "githubToken": "installation", "agentRole": "baseline",
+    "agentRoleSource": "installation_default", "effectiveAgentRole": "readonly"
+  }],
+  "subject": {"dialect": "cel", "mode": "new"},
+  "maxConcurrentDispatches": 2,
+  "status": "paused",
+  "statusReason": "source_deleted",
+  "authorizationRevision": 3,
+  "lastFireStatus": "failed",
+  "lastFireError": "Fixture-only error; not part of the definition.",
+  "fireCount": 1,
+  "errorCount": 1,
+  "createdAt": "2026-01-02T03:04:05Z",
+  "updatedAt": "2026-01-03T03:04:05Z"
+}
