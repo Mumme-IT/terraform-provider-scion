@@ -4,6 +4,7 @@ package hub
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -37,6 +38,11 @@ type Client struct {
 	base  url.URL
 	token string
 	http  *http.Client
+}
+
+// EndpointFingerprint binds persisted resource identity to the API base, without including credentials.
+func (c *Client) EndpointFingerprint() string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(c.base.String())))
 }
 
 // New creates a Hub client that verifies TLS certificates against system roots.

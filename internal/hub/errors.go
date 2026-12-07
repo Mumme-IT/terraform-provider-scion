@@ -25,6 +25,9 @@ type APIError struct {
 	// TriggerNotFound matches the pinned Hub's 404 error signature for a trigger.
 	// It is not proof of absence without a trigger item GET in a verified scope.
 	TriggerNotFound bool
+	// WebhookEndpointNotFound matches the webhook item error. The Hub also uses
+	// it to hide endpoints from agent callers, so it alone cannot confirm absence.
+	WebhookEndpointNotFound bool
 }
 
 func (e *APIError) Error() string {
@@ -81,7 +84,10 @@ func (c *Client) apiError(method string, response Response, resp *http.Response)
 		}
 		if resp.StatusCode == http.StatusNotFound && envelope.Error.Code == "not_found" {
 			var message string
-			apiError.TriggerNotFound = json.Unmarshal(envelope.Error.Message, &message) == nil && message == "Trigger not found"
+			if json.Unmarshal(envelope.Error.Message, &message) == nil {
+				apiError.TriggerNotFound = message == "Trigger not found"
+				apiError.WebhookEndpointNotFound = message == "webhook endpoint not found"
+			}
 		}
 	}
 	return apiError

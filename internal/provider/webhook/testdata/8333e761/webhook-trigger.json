@@ -1,0 +1,64 @@
+{
+  "baseline": "8333e761f381d4baa0ea8019712aa76ec97ea03d",
+  "projectId": "f840081f-3a5b-4ee3-89d9-3331cbddd403",
+  "endpointId": "9be290bb-0c8b-49dd-acef-d777c9d4917f",
+  "triggerId": "d27bd350-f8fb-4bdb-b46f-4611ea652c09",
+  "create": {
+    "name": "webhook-dispatch",
+    "source": {"kind": "webhook", "id": "9be290bb-0c8b-49dd-acef-d777c9d4917f"},
+    "match": {"types": ["event.received"], "rules": []},
+    "actions": [{
+      "type": "dispatch_agent",
+      "template": "test-agent",
+      "task": "Inspect the event",
+      "githubToken": "user_preferred",
+      "agentRole": "readonly"
+    }],
+    "subject": {"mode": "new"}
+  },
+  "active": {
+    "id": "d27bd350-f8fb-4bdb-b46f-4611ea652c09",
+    "projectId": "f840081f-3a5b-4ee3-89d9-3331cbddd403",
+    "name": "webhook-dispatch",
+    "source": {"kind": "webhook", "id": "9be290bb-0c8b-49dd-acef-d777c9d4917f"},
+    "match": {"types": ["event.received"], "rules": []},
+    "action": {
+      "type": "dispatch_agent", "template": "test-agent", "task": "Inspect the event",
+      "githubToken": "user_preferred", "agentRole": "readonly", "agentRoleSource": "explicit", "effectiveAgentRole": "readonly"
+    },
+    "actions": [{
+      "type": "dispatch_agent", "template": "test-agent", "task": "Inspect the event",
+      "githubToken": "user_preferred", "agentRole": "readonly", "agentRoleSource": "explicit", "effectiveAgentRole": "readonly"
+    }],
+    "subject": {"dialect": "cel", "mode": "new"},
+    "status": "active",
+    "authorizationRevision": 1,
+    "fireCount": 0,
+    "errorCount": 0,
+    "createdAt": "2026-07-18T12:00:00Z",
+    "updatedAt": "2026-07-18T12:00:00Z"
+  },
+  "sourceDeleted": {
+    "id": "d27bd350-f8fb-4bdb-b46f-4611ea652c09",
+    "projectId": "f840081f-3a5b-4ee3-89d9-3331cbddd403",
+    "name": "webhook-dispatch",
+    "source": {"kind": "webhook", "id": "9be290bb-0c8b-49dd-acef-d777c9d4917f"},
+    "match": {"types": ["event.received"], "rules": []},
+    "action": {
+      "type": "dispatch_agent", "template": "test-agent", "task": "Inspect the event",
+      "githubToken": "user_preferred", "agentRole": "readonly", "agentRoleSource": "explicit", "effectiveAgentRole": "readonly"
+    },
+    "actions": [{
+      "type": "dispatch_agent", "template": "test-agent", "task": "Inspect the event",
+      "githubToken": "user_preferred", "agentRole": "readonly", "agentRoleSource": "explicit", "effectiveAgentRole": "readonly"
+    }],
+    "subject": {"dialect": "cel", "mode": "new"},
+    "status": "paused",
+    "statusReason": "source_deleted",
+    "authorizationRevision": 1,
+    "fireCount": 0,
+    "errorCount": 0,
+    "createdAt": "2026-07-18T12:00:00Z",
+    "updatedAt": "2026-07-18T12:01:00Z"
+  }
+}
