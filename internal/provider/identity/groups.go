@@ -56,21 +56,32 @@ func (g groupRecord) measurableHubGroup() error {
 }
 
 func (c connection) getGroup(ctx context.Context, id string, projectID *string) (groupRecord, error) {
-	var group groupRecord
-	if err := requireID(id, "group ID"); err != nil {
-		return group, err
-	}
 	if projectID != nil && !validID(*projectID) {
-		return group, errors.New("project_id must be a canonical UUID")
+		return groupRecord{}, errors.New("project_id must be a canonical UUID")
 	}
-	if err := c.get(ctx, []string{"groups", id}, &group); err != nil {
+	group, err := c.loadGroup(ctx, id)
+	if err != nil {
 		return group, err
 	}
-	if group.ID != id || !group.Cap.can("read") {
+	if !group.Cap.can("read") {
 		return group, errors.New("the Hub did not confirm read access to the requested group ID")
 	}
 	if !sameScope(projectID, group.ProjectID) {
 		return group, errors.New("the group does not belong to the requested Hub or project scope")
+	}
+	return group, nil
+}
+
+func (c connection) loadGroup(ctx context.Context, id string) (groupRecord, error) {
+	var group groupRecord
+	if err := requireID(id, "group ID"); err != nil {
+		return group, err
+	}
+	if err := c.get(ctx, []string{"groups", id}, &group); err != nil {
+		return group, err
+	}
+	if group.ID != id {
+		return group, errors.New("the Hub did not return the requested group ID")
 	}
 	return group, group.validate()
 }

@@ -67,7 +67,7 @@ func (fixtureProvider) Configure(_ context.Context, _ provider.ConfigureRequest,
 func (fixtureProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		NewAccessTokensDataSource, NewAuthIdentityDataSource, NewUserSettingsDataSource, NewAuthScopesDataSource,
-		NewUsersDataSource, NewUserDataSource, NewGroupsDataSource, NewGroupDataSource, NewGroupMembersDataSource,
+		NewUsersDataSource, NewUserDataSource, NewGroupsDataSource, NewGroupDataSource, NewGroupMembersDataSource, NewPrincipalDataSource,
 	}
 }
 
@@ -133,6 +133,62 @@ action "scion_user_settings_set" "mine" {
 
 func (fixtureProvider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{NewUserResource, NewGroupResource, NewGroupMemberResource}
+}
+
+func TestTerraformPrincipalLookupRequiresAuthorizedTypedID(t *testing.T) {
+	for _, credential := range []string{"interactive", "uat"} {
+		t.Run(credential, func(t *testing.T) {
+			write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected mutation: %s %s", r.Method, r.URL.Path)
+				}
+				if credential != "interactive" && r.URL.Path != "/api/v1/auth/me" {
+					t.Errorf("limited credential reached %s", r.URL.Path)
+				}
+				switch r.URL.Path {
+				case "/api/v1/auth/me":
+					fmt.Fprintf(w, `{"id":%q,"principalKind":"user","credentialKind":%q,"credentialScope":"hub"}`, callerID, credential)
+				case "/api/v1/users/" + otherID:
+					fmt.Fprintf(w, `{"id":%q,"email":"other@example.org","status":"active","displayName":"Equal","_capabilities":{"actions":["read"]}}`, otherID)
+				case "/api/v1/groups/" + tokenID:
+					fmt.Fprintf(w, `{"id":%q,"slug":"group","groupType":"explicit","name":"Equal","_capabilities":{"actions":["read"]}}`, tokenID)
+				case "/api/v1/principals/user/" + otherID:
+					fmt.Fprintf(w, `{"principal":{"id":%q,"type":"user","displayName":"Equal"},"directGroups":[%q],"effectiveGroups":[%q]}`, otherID, tokenID, tokenID)
+				case "/api/v1/principals/group/" + tokenID:
+					fmt.Fprintf(w, `{"principal":{"id":%q,"type":"group","displayName":"Equal"},"directGroups":[],"effectiveGroups":[]}`, tokenID)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			write(fmt.Sprintf(`
+data "scion_principal" "user" {
+  principal_type = "user"
+  principal_id   = %q
+}
+data "scion_principal" "group" {
+  principal_type = "group"
+  principal_id   = %q
+}
+output "identities" {
+  value = [data.scion_principal.user.principal, data.scion_principal.group.principal]
+}
+output "related_groups" {
+  value = data.scion_principal.user.effective_group_ids
+}
+`, otherID, tokenID))
+			out, err := run("plan", "-no-color")
+			if credential == "uat" {
+				if err == nil || !strings.Contains(out, "session credential") {
+					t.Fatalf("expected the lookup to reject a limited credential: %v\n%s", err, out)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(out, otherID) || !strings.Contains(out, tokenID) || !strings.Contains(out, `"Equal"`) {
+				t.Fatalf("expected distinct typed IDs for principals with equal names: %v\n%s", err, out)
+			}
+		})
+	}
 }
 
 func TestTerraformMembershipImportAndAmbiguous404(t *testing.T) {
