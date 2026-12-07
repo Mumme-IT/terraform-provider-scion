@@ -28,6 +28,9 @@ type APIError struct {
 	// WebhookEndpointNotFound matches the webhook item error. The Hub also uses
 	// it to hide endpoints from agent callers, so it alone cannot confirm absence.
 	WebhookEndpointNotFound bool
+	// ResourceNotFound matches the generic pinned store error, excluding route and parent errors.
+	// Callers must still establish that their handler does not mask the item's absence.
+	ResourceNotFound bool
 }
 
 func (e *APIError) Error() string {
@@ -87,6 +90,7 @@ func (c *Client) apiError(method string, response Response, resp *http.Response)
 			if json.Unmarshal(envelope.Error.Message, &message) == nil {
 				apiError.TriggerNotFound = message == "Trigger not found"
 				apiError.WebhookEndpointNotFound = message == "webhook endpoint not found"
+				apiError.ResourceNotFound = message == "Resource not found"
 			}
 		}
 	}
