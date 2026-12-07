@@ -1,0 +1,159 @@
+{
+  "baseline": "8333e761f381d4baa0ea8019712aa76ec97ea03d",
+  "projectId": "8988362c-7998-4ed1-bdf2-956deef995e3",
+  "triggerId": "6660b75b-000f-44e1-9c44-4f4f4c578399",
+  "definition": {
+    "name": "pr-label-fixture",
+    "description": "Original description",
+    "source": {"kind": "github", "id": ""},
+    "match": {
+      "types": ["github.pull_request.labeled"],
+      "rules": [{"dialect": "cel", "expr": "true"}]
+    },
+    "actions": [{
+      "type": "dispatch_agent",
+      "template": "fixture",
+      "task": "Read the fixture event.",
+      "githubToken": "installation"
+    }],
+    "subject": {"mode": "new"}
+  },
+  "createCases": [
+    {
+      "name": "project_quota",
+      "status": 409,
+      "body": {"error": {"code": "limit_exceeded", "message": "project has reached the maximum of 200 triggers"}},
+      "diagnosis": "Project limit of 200 triggers"
+    },
+    {
+      "name": "source_quota",
+      "status": 409,
+      "body": {"error": {"code": "limit_exceeded", "message": "GitHub trigger source has reached the maximum of 50 active triggers"}},
+      "diagnosis": "Source limit of 50 active triggers"
+    },
+    {
+      "name": "duplicate_name",
+      "status": 409,
+      "body": {"error": {"code": "conflict", "message": "a trigger with this name already exists in this project"}},
+      "diagnosis": "Name collision; verify the definition and consider explicit import"
+    },
+    {
+      "name": "missing_github_association",
+      "status": 409,
+      "body": {"error": {"code": "github_not_associated", "message": "project does not have an authorized GitHub App association"}},
+      "diagnosis": "Missing authorized GitHub association"
+    },
+    {
+      "name": "github_experiment_disabled",
+      "status": 400,
+      "body": {"error": {"code": "experiment_disabled", "message": "GitHub triggers require the hub.github_triggers experiment to be enabled"}},
+      "diagnosis": "GitHub trigger experiment disabled"
+    },
+    {
+      "name": "proposal",
+      "status": 202,
+      "body": {"proposed": true, "proposal": {"id": "8519efac-47fd-493e-82f7-e1224e200396", "status": "pending"}, "decisionRef": "e1b4eace-5b99-4af0-9e97-99c078a42fa7"},
+      "diagnosis": "Proposal accepted without creating a trigger"
+    }
+  ],
+  "lostCreate": {
+    "statusBeforeResponseLoss": 201,
+    "candidateImportId": "8988362c-7998-4ed1-bdf2-956deef995e3/6660b75b-000f-44e1-9c44-4f4f4c578399",
+    "pages": [
+      {"cursor": "", "body": {"triggers": [], "nextCursor": "fixture+next=", "totalCount": 1}},
+      {"cursor": "fixture+next=", "body": {"triggers": [{"id": "6660b75b-000f-44e1-9c44-4f4f4c578399", "projectId": "8988362c-7998-4ed1-bdf2-956deef995e3", "name": "pr-label-fixture"}], "totalCount": 1}}
+    ],
+    "candidateCases": [
+      {"name": "matching_definition", "itemOverrides": {}, "matchesDefinition": true},
+      {"name": "different_definition", "itemOverrides": {"description": "Existing trigger owned by another writer"}, "matchesDefinition": false}
+    ]
+  },
+  "updateCases": [
+    {
+      "name": "stale_plan",
+      "planRevision": 4,
+      "preflightRevision": 4,
+      "concurrentWrite": {"description": "Original description", "match": {"types": ["github.pull_request.labeled"], "rules": [{"dialect": "cel", "expr": "false"}]}, "authorizationRevision": 5},
+      "patch": {"description": "Stale writer", "expectedRevision": 4},
+      "status": 409,
+      "body": {"error": {"code": "revision_conflict", "message": "trigger revision mismatch; refresh and retry"}},
+      "finalRevision": 5,
+      "finalDescription": "Original description"
+    },
+    {
+      "name": "metadata_only",
+      "planRevision": 4,
+      "preflightRevision": 4,
+      "patch": {"description": "New description", "expectedRevision": 4},
+      "status": 200,
+      "finalRevision": 4,
+      "finalDescription": "New description"
+    },
+    {
+      "name": "revision_zero",
+      "planRevision": 0,
+      "preflightRevision": 0,
+      "patch": {"description": "New legacy description", "expectedRevision": 0},
+      "status": 200,
+      "finalRevision": 0,
+      "finalDescription": "New legacy description"
+    },
+    {
+      "name": "revision_zero_readback_race",
+      "planRevision": 0,
+      "preflightRevision": 0,
+      "patch": {"description": "New legacy description", "expectedRevision": 0},
+      "status": 200,
+      "afterPatch": {"description": "Concurrent legacy edit", "authorizationRevision": 0},
+      "finalRevision": 0,
+      "finalDescription": "Concurrent legacy edit",
+      "diagnosis": "Read-back detected a competing change despite the unchanged revision"
+    }
+  ],
+  "readCases": [
+    {
+      "name": "gate_404",
+      "status": 404,
+      "body": {"error": {"code": "not_found", "message": "route not found"}},
+      "keepState": true
+    },
+    {
+      "name": "parent_404",
+      "status": 404,
+      "body": {"error": {"code": "not_found", "message": "Project not found"}},
+      "keepState": true
+    },
+    {
+      "name": "forbidden",
+      "status": 403,
+      "body": {"error": {"code": "forbidden", "message": "Insufficient permissions"}},
+      "keepState": true
+    },
+    {
+      "name": "unknown_item_404",
+      "status": 404,
+      "body": {"error": {"code": "not_found", "message": "Object missing"}},
+      "keepState": true
+    },
+    {
+      "name": "unverified_scope_item_404",
+      "status": 404,
+      "body": {"error": {"code": "not_found", "message": "Trigger not found"}},
+      "confirmScope": false,
+      "keepState": true
+    },
+    {
+      "name": "unknown_success_payload",
+      "status": 200,
+      "body": {"unrecognized": true},
+      "keepState": true
+    },
+    {
+      "name": "proven_item_404",
+      "status": 404,
+      "body": {"error": {"code": "not_found", "message": "Trigger not found"}},
+      "confirmScope": true,
+      "keepState": false
+    }
+  ]
+}

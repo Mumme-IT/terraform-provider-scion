@@ -148,6 +148,17 @@ action "scion_trigger_resume" "fixture" {
 	expectOutput(run(false, false, "apply", "-input=false", "-no-color", "-auto-approve", "-invoke=action.scion_trigger_resume.fixture"), "paused to active")
 	checkCalls("read pause read read resume read")
 
-	expectOutput(run(true, true, "apply", "-input=false", "-no-color", "-auto-approve", "-invoke=action.scion_trigger_pause.fixture"), "Read-back observed paused")
-	checkCalls("read pause read read resume read read pause read")
+	write("status", "paused")
+	run(false, false, "apply", "-input=false", "-no-color", "-auto-approve")
+	checkCalls("read pause read read resume read")
+	status, err := os.ReadFile(filepath.Join(dir, "status"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(status) != "paused" {
+		t.Fatalf("ordinary apply changed the externally paused trigger to %q", status)
+	}
+
+	expectOutput(run(true, true, "apply", "-input=false", "-no-color", "-auto-approve", "-invoke=action.scion_trigger_resume.fixture"), "Read-back observed active")
+	checkCalls("read pause read read resume read read resume read")
 }
