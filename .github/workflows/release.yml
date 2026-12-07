@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-[0-9a-f]+'
 
 permissions:
   contents: read
@@ -33,6 +34,22 @@ jobs:
             exit 1
           fi
           bash scripts/check-scion-release.sh "$GITHUB_REF_NAME"
+      - name: Require a published test release for the same commit
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          commit="$(git rev-parse HEAD)"
+          test_tag="${GITHUB_REF_NAME}-${commit}"
+          if [[ "$(git rev-parse --verify --quiet "refs/tags/${test_tag}^{commit}")" != "$commit" ]] ||
+            ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$test_tag" |
+              jq -e --arg tag "$test_tag" '
+                .tag_name == $tag and .prerelease == true and .draft == false and .published_at != null
+              ' >/dev/null; then
+            echo "::error::Publish the test release $test_tag before pushing the stable tag."
+            exit 1
+          fi
 
   local-checks:
     needs: verify-release
@@ -67,3 +84,4 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GPG_FINGERPRINT: ${{ steps.import-gpg.outputs.fingerprint }}
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
