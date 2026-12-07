@@ -49,10 +49,14 @@ func (g groupRecord) measurableHubGroup() error {
 	}
 	_, currentMarker := g.Annotations["scion.io/project-members-group"]
 	_, legacyMarker := g.Annotations["scion.io/system-project-members-group"]
-	if g.ProjectID != nil || g.GroupType != "explicit" || currentMarker || legacyMarker || strings.HasPrefix(g.Slug, "project:") {
+	if g.ProjectID != nil || g.GroupType != "explicit" || currentMarker || legacyMarker || systemGroupSlug(g.Slug) {
 		return errors.New("only explicit, non-system Hub groups can be managed")
 	}
 	return nil
+}
+
+func systemGroupSlug(slug string) bool {
+	return slug == "hub-members" || strings.HasPrefix(slug, "project:")
 }
 
 func (c connection) getGroup(ctx context.Context, id string, projectID *string) (groupRecord, error) {

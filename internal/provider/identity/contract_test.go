@@ -310,6 +310,66 @@ resource "scion_user" "other" {
 	}
 }
 
+func TestTerraformGroupsRejectServerManagedHubMembers(t *testing.T) {
+	write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/auth/me":
+			fmt.Fprintf(w, `{"id":%q,"principalKind":"user","credentialKind":"interactive","credentialScope":"hub"}`, callerID)
+		case "GET /api/v1/groups/" + tokenID:
+			fmt.Fprintf(w, `{"id":%q,"slug":"hub-members","groupType":"explicit","name":"Hub Members","_capabilities":{"actions":["read"]}}`, tokenID)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	write(`resource "scion_group" "members" {
+  name = "Hüb Members"
+}
+`)
+	out, err := run("apply", "-no-color", "-auto-approve")
+	if err == nil || !strings.Contains(out, "server-managed slug") {
+		t.Fatalf("expected refusal before creating a seeded group: %v\n%s", err, out)
+	}
+	out, err = run("import", "-no-color", "scion_group.members", tokenID)
+	if err == nil || !strings.Contains(out, "non-system Hub groups") {
+		t.Fatalf("expected refusal to take ownership of the seeded group: %v\n%s", err, out)
+	}
+}
+
+func TestTerraformUserUpdateRequiresConfirmedIdentity(t *testing.T) {
+	var writes atomic.Int32
+	write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/auth/me":
+			fmt.Fprintf(w, `{"id":%q,"principalKind":"user","credentialKind":"interactive","credentialScope":"hub"}`, callerID)
+		case "GET /api/v1/users/" + otherID:
+			fmt.Fprintf(w, `{"id":%q,"email":"other@example.org","status":"active","displayName":"Previous","_capabilities":{"actions":["read"]}}`, otherID)
+		case "PATCH /api/v1/users/" + otherID:
+			writes.Add(1)
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 1 || body["displayName"] != "Updated" {
+				t.Errorf("unexpected user PATCH: %v, %v", body, err)
+			}
+			fmt.Fprintln(w, `{"displayName":"Updated"}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	write(`resource "scion_user" "other" {
+  email        = "other@example.org"
+  display_name = "Updated"
+}
+`)
+	if out, err := run("import", "-no-color", "scion_user.other", otherID); err != nil {
+		t.Fatalf("expected read-only user import: %v\n%s", err, out)
+	}
+	if out, err := run("apply", "-no-color", "-auto-approve"); err == nil ||
+		!strings.Contains(out, "did not confirm the requested update") || writes.Load() != 1 {
+		t.Fatalf("expected refusal to treat a partial update response as confirmed: %v\n%s", err, out)
+	}
+}
+
 func terraformFixture(t *testing.T, handler http.HandlerFunc) (writeConfig func(string), run func(...string) (string, error)) {
 	t.Helper()
 	tf, err := exec.LookPath("terraform")

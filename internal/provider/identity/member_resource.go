@@ -43,7 +43,7 @@ func (*memberResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	ids := []validator.String{uuidValidator{}}
 	resp.Schema = schema.Schema{
-		Description: "Manages a user or agent membership of an explicit Hub group. Import as groupUUID/user/userUUID or groupUUID/agent/projectUUID/agentUUID.",
+		Description: "Manages a user or agent membership of an explicit Hub group. Use a single writer; the Hub does not provide conditional deletion. Import as groupUUID/user/userUUID or groupUUID/agent/projectUUID/agentUUID.",
 		Attributes: map[string]schema.Attribute{
 			"id":               resourceOutput("Scoped membership import ID."),
 			"managing_user_id": resourceOutput("Authenticated Hub user that created or imported this resource."),

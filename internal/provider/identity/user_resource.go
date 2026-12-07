@@ -157,15 +157,17 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		body := struct {
 			DisplayName string `json:"displayName"`
 		}{DisplayName: plan.DisplayName.ValueString()}
-		err = r.request(ctx, hub.Request{Method: http.MethodPatch, Segments: []string{"users", record.ID}, Body: body}, http.StatusOK, &record)
+		var updated userRecord
+		err = r.request(ctx, hub.Request{Method: http.MethodPatch, Segments: []string{"users", record.ID}, Body: body}, http.StatusOK, &updated)
 		if err != nil {
 			resp.Diagnostics.AddError("Cannot update Scion user", err.Error())
 			return
 		}
-		if record.validate() != nil || record.ID != state.ID.ValueString() || record.Email != state.Email.ValueString() || record.DisplayName != body.DisplayName {
+		if updated.validate() != nil || updated.ID != record.ID || updated.Email != record.Email || updated.DisplayName != body.DisplayName {
 			resp.Diagnostics.AddError("Cannot update Scion user", "The Hub did not confirm the requested update to the verified user ID.")
 			return
 		}
+		record = updated
 	}
 	plan.populate(record)
 	plan.ActorID = state.ActorID

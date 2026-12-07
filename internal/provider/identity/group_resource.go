@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -12,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"golang.org/x/text/unicode/norm"
 )
 
 type groupResource struct{ lifecycle }
@@ -40,7 +43,7 @@ func (*groupResource) Metadata(_ context.Context, req resource.MetadataRequest, 
 
 func (*groupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages an explicit Hub group. Import by group UUID. The Hub cascades deletion to memberships and bindings.",
+		Description: "Manages an explicit Hub group. Import by group UUID. Use a single writer; the Hub does not provide conditional mutations and cascades deletion to memberships and bindings.",
 		Attributes: map[string]schema.Attribute{
 			"id":               resourceOutput("Hub group UUID."),
 			"managing_user_id": resourceOutput("Authenticated Hub user that created or imported this resource."),
@@ -77,8 +80,12 @@ func (r *groupResource) create(ctx context.Context, plan *groupState) error {
 	if strings.TrimSpace(name) == "" {
 		return errors.New("name must not be empty")
 	}
-	if !plan.Slug.IsUnknown() && (slug == "" || uuidPattern.MatchString(strings.ToLower(slug)) || strings.HasPrefix(slug, "project:")) {
-		return errors.New("specify a nonempty, non-UUID slug outside the reserved project: namespace")
+	expectedSlug := slug
+	if plan.Slug.IsUnknown() {
+		expectedSlug = defaultGroupSlug(name)
+	}
+	if expectedSlug == "" || uuidPattern.MatchString(strings.ToLower(expectedSlug)) || systemGroupSlug(expectedSlug) {
+		return errors.New("specify a nonempty, non-UUID slug that does not use a server-managed slug")
 	}
 	me, err := r.hubUser(ctx, "")
 	if err != nil {
@@ -95,13 +102,30 @@ func (r *groupResource) create(ctx context.Context, plan *groupState) error {
 		return err
 	}
 	if group.measurableHubGroup() != nil || group.Name != name || group.ParentID != nil ||
-		group.OwnerID == nil || *group.OwnerID != me.ID || slug != "" && group.Slug != slug ||
+		group.OwnerID == nil || *group.OwnerID != me.ID || group.Slug != expectedSlug ||
 		group.Description != body.Description {
 		return errors.New("the Hub did not confirm creation of a group with the requested attributes and scope; check the Hub before retrying")
 	}
 	plan.populate(group)
 	plan.ActorID = types.StringValue(me.ID)
 	return nil
+}
+
+var slugSeparators = regexp.MustCompile(`[^a-z0-9]+`)
+
+// defaultGroupSlug mirrors the Hub's Slugify for POST /groups without a slug.
+func defaultGroupSlug(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, norm.NFD.String(name))
+	slug := strings.Trim(slugSeparators.ReplaceAllString(name, "-"), "-")
+	if len(slug) > 63 {
+		return strings.TrimRight(slug[:63], "-")
+	}
+	return slug
 }
 
 func (r *groupResource) existing(ctx context.Context, state groupState) (groupRecord, error) {
