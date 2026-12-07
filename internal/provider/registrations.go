@@ -26,6 +26,7 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/scheduledevent"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/scim"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/serviceaccount"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/startsettings"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/systemone"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/trigger"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/triggeraction"
@@ -112,6 +113,8 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		scim.NewSCMProvidersDataSource,
 		scim.NewTokensDataSource,
 		serviceaccount.NewDataSource,
+		startsettings.NewPreStartHookDataSource,
+		startsettings.NewPreStartHooksDataSource,
 		systemone.NewAdaptersDataSource,
 		systemone.NewInstanceProjectsDataSource,
 		triggerobservations.NewTriggerDataSource,

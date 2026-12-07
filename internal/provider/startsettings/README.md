@@ -1,8 +1,7 @@
 # F04: Pre-start-Hooks und Injected Skills
 
 Maßgeblich sind [Scion `8333e761`][baseline] und die
-[API-Recherche](../../../docs/research/scion-api.md). Dieses Paket enthält
-noch keine Registrierungen im Provider.
+[API-Recherche](../../../docs/research/scion-api.md).
 
 ## Pre-start-Hooks
 
