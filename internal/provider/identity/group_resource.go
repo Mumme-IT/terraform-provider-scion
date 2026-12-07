@@ -42,8 +42,8 @@ func (*groupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 	resp.Schema = schema.Schema{
 		Description: "Manages an explicit Hub group. Import by group UUID. The Hub cascades deletion to memberships and bindings.",
 		Attributes: map[string]schema.Attribute{
-			"id":               stableOutput("Hub group UUID."),
-			"managing_user_id": stableOutput("Authenticated Hub user that created or imported this resource."),
+			"id":               resourceOutput("Hub group UUID."),
+			"managing_user_id": resourceOutput("Authenticated Hub user that created or imported this resource."),
 			"name":             schema.StringAttribute{Required: true},
 			"slug": schema.StringAttribute{Optional: true, Computed: true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplaceIfConfigured()}},
@@ -150,6 +150,7 @@ func (r *groupResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 	plan.populate(group)
+	plan.ActorID = state.ActorID
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
@@ -66,7 +67,7 @@ func (fixtureProvider) Configure(_ context.Context, _ provider.ConfigureRequest,
 func (fixtureProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		NewAccessTokensDataSource, NewAuthIdentityDataSource, NewUserSettingsDataSource, NewAuthScopesDataSource,
-		NewUsersDataSource, NewUserDataSource, NewGroupsDataSource, NewGroupDataSource,
+		NewUsersDataSource, NewUserDataSource, NewGroupsDataSource, NewGroupDataSource, NewGroupMembersDataSource,
 	}
 }
 
@@ -131,7 +132,56 @@ action "scion_user_settings_set" "mine" {
 }
 
 func (fixtureProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{NewUserResource, NewGroupResource}
+	return []func() resource.Resource{NewUserResource, NewGroupResource, NewGroupMemberResource}
+}
+
+func TestTerraformMembershipImportAndAmbiguous404(t *testing.T) {
+	var missing atomic.Bool
+	write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/auth/me":
+			fmt.Fprintf(w, `{"id":%q,"principalKind":"user","credentialKind":"interactive","credentialScope":"hub"}`, callerID)
+		case "GET /api/v1/groups/" + tokenID:
+			fmt.Fprintf(w, `{"id":%q,"slug":"member-group","groupType":"explicit","name":"Group","_capabilities":{"actions":["read"]}}`, tokenID)
+		case "GET /api/v1/users/" + otherID:
+			fmt.Fprintf(w, `{"id":%q,"email":"other@example.org","status":"active","_capabilities":{"actions":["read"]}}`, otherID)
+		case "GET /api/v1/groups/" + tokenID + "/members/user/" + otherID:
+			if missing.Load() {
+				w.WriteHeader(http.StatusNotFound)
+				fmt.Fprint(w, `{"error":{"code":"not_found","message":"Resource not found"}}`)
+				return
+			}
+			fmt.Fprintf(w, `{"groupId":%q,"memberId":%q,"memberType":"user","role":"member","addedAt":"2026-01-02T03:04:05Z","addedBy":%q}`, tokenID, otherID, callerID)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	write(fmt.Sprintf(`
+resource "scion_group_member" "one" {
+  group_id    = %q
+  member_type = "user"
+  member_id   = %q
+  role        = "member"
+}
+`, tokenID, otherID))
+	out, err := run("import", "-no-color", "scion_group_member.one", tokenID+"/user/"+otherID)
+	if err != nil {
+		t.Fatalf("read-only membership import failed: %v\n%s", err, out)
+	}
+	out, err = run("plan", "-no-color", "-detailed-exitcode")
+	if err != nil {
+		t.Fatalf("import should produce an empty plan: %v\n%s", err, out)
+	}
+	missing.Store(true)
+	out, err = run("plan", "-no-color", "-detailed-exitcode")
+	if err == nil || !strings.Contains(out, "state is retained") {
+		t.Fatalf("an ambiguous 404 must not be a planned re-create: %v\n%s", err, out)
+	}
+	out, err = run("state", "list")
+	if err != nil || !strings.Contains(out, "scion_group_member.one") {
+		t.Fatalf("expected membership to remain in state: %v\n%s", err, out)
+	}
 }
 
 func TestTerraformGroupsKeepNamesSeparateAndRefuseSlugFallback(t *testing.T) {

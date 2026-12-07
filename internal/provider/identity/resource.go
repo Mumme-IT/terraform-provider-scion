@@ -8,8 +8,6 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 )
 
 type capabilities struct {
@@ -43,9 +41,8 @@ func (c connection) verifyActor(ctx context.Context, id string) error {
 	return err
 }
 
-func stableOutput(description string) schema.StringAttribute {
-	return schema.StringAttribute{Computed: true, Description: description,
-		PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}}
+func resourceOutput(description string) schema.StringAttribute {
+	return schema.StringAttribute{Computed: true, Description: description}
 }
 
 func refreshError(kind string, err error) string {

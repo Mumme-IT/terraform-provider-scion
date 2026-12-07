@@ -37,8 +37,8 @@ func (*userResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 	resp.Schema = schema.Schema{
 		Description: "Pre-registers an invited Hub user. Activation and role changes are outside this resource. Import by user UUID.",
 		Attributes: map[string]schema.Attribute{
-			"id":               stableOutput("Hub user UUID."),
-			"managing_user_id": stableOutput("Authenticated Hub user that created or imported this resource."),
+			"id":               resourceOutput("Hub user UUID."),
+			"managing_user_id": resourceOutput("Authenticated Hub user that created or imported this resource."),
 			"email": schema.StringAttribute{Required: true, Description: "Canonical lowercase email address.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
 			"display_name": schema.StringAttribute{Optional: true, Computed: true},
@@ -168,6 +168,7 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		}
 	}
 	plan.populate(record)
+	plan.ActorID = state.ActorID
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
