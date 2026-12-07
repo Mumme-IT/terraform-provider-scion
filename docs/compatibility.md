@@ -12,12 +12,32 @@ Das Profil unter [`internal/compatibility`](../internal/compatibility) beschreib
 | Chat-Quelle | Kein Trigger-Quelltyp `chat`. Bereits registrierte Kommunikationsrouten sind kein Beleg dafür. | `hub.triggers` und `hub.chat_triggers`; Gesprächsbindung und Quellautorisierung bleiben erforderlich. Typisierte `event.message`, `event.actor` und `event.target` stammen aus projizierten Chat-Fakten. [Quelle][chat] · [Aktivierung][activation3] |
 | `includeAgentMessages` | Kein Feld im Trigger-DTO. | Bool bei Create; `*bool` bei PATCH (`false` explizit, fehlend unverändert); Readback lässt `false` weg. Vor CEL schließt der Chat-Filter standardmäßig alle Ursprünge außer `user` und `bridge` aus, auch leere und unbekannte. [DTO][agent-messages] · [PATCH][agent-messages-patch] · [Readback][agent-messages-response] · [Filter][agent-messages-filter] |
 | `message.offline: "start"` | Nur `skip` und `queue`; `start` wird als `400 invalid_value` abgelehnt. [Validierung][offline2] | `start` verlangt ein literales `template` und lehnt `queueTtlSeconds` ungleich `0` ab. Der Trigger-Fallback kann bei fehlendem, gelöschtem oder gestopptem Ziel dispatchen. Laufende Ziele erhalten die normale Nachricht; suspendierte Ziele folgen weiterhin dem Wake-Vertrag. Quell- und Dispatch-Rechte zusätzlich prüfen. [Validierung][offline3] · [Ausführung][offline-action] · [Tests][offline-oracle] |
-| Jira | Jira-Administration und Projektbindung hinter `hub.jira_integration`; kein Jira-Trigger und kein Jira-Ingress. [Router][admin2] | Trigger, Presets und Routing benötigen `hub.triggers`, `hub.jira_integration` und `hub.jira_triggers`. Die Ingress-Route `POST /api/v1/webhooks/jira` ist separat bereits mit dem Integrations-Gate registriert. Projektlink, Bindung und Projektfreigabe bleiben nötig. [Quelle][jira] · [Ingress][jira-ingress] |
+| Jira-Integration (O03) | Hub-Site, Servicekonten und Link-Übersicht unter `/api/v1/jira`; Projektlink, Bindungen und Verify unter `P/jira`. Gate: `hub.jira_integration`. [Hub-Router][admin2] · [Projekt-Router][jira-project2] | Dieselben Verwaltungsrouten und dasselbe Gate. [Hub-Router][jira-admin3] · [Projekt-Router][jira-project3] |
+| Jira-Trigger und -Ingress | Kein Quelltyp `jira`, keine Jira-Presets, keine Route `POST /api/v1/webhooks/jira`. [Quelltypen][source-types2] · [Ingress-Router][jira-no-ingress] | Trigger, Presets und Routing benötigen `hub.triggers`, `hub.jira_integration` und `hub.jira_triggers`. `POST /api/v1/webhooks/jira` ist separat mit dem Integrations-Gate registriert. Das Routing benötigt außerdem Projektlink, geprüfte Bindung und Projektfreigabe über `P/trigger-sources/jira`. [Quelle][jira] · [Ingress][jira-ingress] |
 | SCIM | `/api/v1/admin/scim/{config,tokens}` hinter `hub.scim_provisioning`; kein `/scim/v2/*`. [Router][admin2] | Zusätzlich Discovery (`ServiceProviderConfig`, `ResourceTypes`, `Schemas`) und `Users`/`Groups` unter `/scim/v2`. Experiment **und** Betriebskonfiguration müssen aktiv sein. Die Protokollrouten verlangen SCIM-Bearer statt Provider-Credential und liefern SCIM-Fehler. [Router][scim] · [Auth][scim-auth] |
 | App-Snapshots | Kein Snapshot-Handler. | `GET /api/v1/apps/snapshots/{digest}` hinter `project.applications` und `project.template_bundles`. Nur berechtigte Runtime-Broker lesen Manifest und Blob-Zugänge; der Handler ist kein allgemeiner Metadaten-Lookup. [Router][snapshot] · [Handler][app] |
 | `P/app` | Kein Projektpfad. | Dieselben App-Gates. `GET` verlangt eine Benutzeridentität und Projekt-Leserecht; ohne Bindung `200` mit `binding: null`. `upgrade`, `rollback`, `detach` und `sync` sind eigene Betriebsoperationen. [Handler][app] |
 | `P/workspace-migrations` | Kein Projektpfad. | Hinter `hub.workspace_migration`. Start per POST und `GET …/latest` verlangen Projekt-Update. Reincarnate und Admin-Resolve sind Betriebsoperationen. [Dispatcher][workspace-gate] · [Handler][workspace] |
 | `P/broadcast` | `POST` sendet Nachrichten an laufende Agents. Der Provider exponiert den Pfad nicht. [Handler][broadcast] | Der Projektpfad fehlt in der [Allowlist][projekt3]. Daraus folgt keine Aussage über andere Messaging-Routen. |
+
+## Jira: Verwaltungsfläche und Trigger getrennt
+
+Preview.6 meldet bereits `webhook_url` und `webhooks_enabled` und registriert eine Route zur Secret-Rotation. Diese Verwaltungsfunktionen belegen keinen Ingress. Der Router enthält keinen Handler für die gemeldete Jira-Webhook-URL. [`JiraConfigResponse` und URL-Bildung][jira-config2] · [Hub-Router][admin2]
+
+Die [O03-Registrierung][o03-registration] bei Provider-Commit `cf70b34a4b8166785be83511e73793753f1ab058` umfasst vier Ressourcen, vier Datenquellen und zwei Verify-Actions für die Verwaltungsfläche. Das Feld `webhooks_enabled` der Site-Ressource speichert nur den Konfigurationswert. Es schaltet in Preview.6 keinen Ingress oder Jira-Trigger frei. [O03-Schema][o03-config]
+
+Reproduzierbarer Quellvergleich mit den unten beschriebenen lokalen Scion-Quellbäumen: Die Suche nach Quelltyp, Gate und **Routerregistrierung** ergibt keine Treffer in der Baseline (Exitcode `1`), aber Treffer im Vergleich (Exitcode `0`). Ein bloßer URL-String im Konfigurationshandler zählt dabei nicht.
+
+```sh
+pattern='HandleFunc\("/api/v1/webhooks/jira"|TriggerSourceKindJira|registerJiraTriggerSource|const JiraTriggers'
+for tree in "$SCION_U01_BASELINE_SOURCE" "$SCION_U01_COMPARISON_SOURCE"; do
+  status=0
+  rg -n -g '*.go' -g '!*_test.go' "$pattern" \
+    "$tree/pkg/hub" "$tree/pkg/store/trigger_store.go" "$tree/pkg/experiments/registry.go" || status=$?
+  printf '%s: rg-Exitcode %s\n' "$tree" "$status"
+done
+git grep -n 'jira.New' cf70b34a4b8166785be83511e73793753f1ab058 -- internal/provider/registrations.go
+```
 
 ## CEL-Goldens
 
@@ -77,8 +97,16 @@ Ohne beide Quellbäume findet kein CEL-Vergleich statt. Die Vertiefung benutzt k
 [offline-action]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/action_message.go#L69-L105
 [offline-oracle]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/trigger_offline_start_oracle_test.go#L86-L301
 [admin2]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/server.go#L9542-L9562
-[jira]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/jira_source_registration.go#L60-L134
+[jira-project2]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_jira_links.go#L161-L204
+[jira-admin3]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/server.go#L9820-L9831
+[jira-project3]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/handlers_jira_links.go#L163-L206
+[source-types2]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/store/trigger_store.go#L69-L74
+[jira-no-ingress]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/server.go#L9616-L9624
+[jira]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/jira_source_registration.go#L43-L134
 [jira-ingress]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/server.go#L9912-L9921
+[jira-config2]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_jira.go#L56-L114
+[o03-registration]: https://github.com/Mumme-IT/scion-terraform-provider/blob/cf70b34a4b8166785be83511e73793753f1ab058/internal/provider/registrations.go
+[o03-config]: https://github.com/Mumme-IT/scion-terraform-provider/blob/cf70b34a4b8166785be83511e73793753f1ab058/internal/provider/jira/config.go#L43-L55
 [scim]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/server.go#L9833-L9862
 [scim-auth]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/scim_auth.go#L379-L415
 [snapshot]: https://github.com/GoogleCloudPlatform/scion/blob/121a72072bdd650713b7950f142608e42efd844e/pkg/hub/server.go#L9754-L9757
