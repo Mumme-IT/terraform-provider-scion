@@ -13,6 +13,7 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/githubproject"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/gitssh"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/health"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/identity"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/lookups"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/membership"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
@@ -67,6 +68,16 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		health.NewHubReadinessDataSource,
 		health.NewOIDCDiscoveryDataSource,
 		health.NewPublicSettingsDataSource,
+		identity.NewAccessTokensDataSource,
+		identity.NewAuthIdentityDataSource,
+		identity.NewAuthScopesDataSource,
+		identity.NewGroupDataSource,
+		identity.NewGroupMembersDataSource,
+		identity.NewGroupsDataSource,
+		identity.NewPrincipalDataSource,
+		identity.NewUserDataSource,
+		identity.NewUserSettingsDataSource,
+		identity.NewUsersDataSource,
 		lookups.NewProject,
 		lookups.NewProjectGitHub,
 		lookups.NewProjectGitHubTriggerSettings,
@@ -133,6 +144,9 @@ func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 		githubproject.NewInstallationResource,
 		githubproject.NewPermissionsResource,
 		gitssh.NewKeyResource,
+		identity.NewGroupMemberResource,
+		identity.NewGroupResource,
+		identity.NewUserResource,
 		membership.NewProjectMemberResource,
 		membership.NewProjectVisitorResource,
 		project.NewResource,
@@ -161,6 +175,8 @@ func (*scionProvider) Actions(context.Context) []func() action.Action {
 		githubproject.NewCheckAction,
 		gitssh.NewKnownHostsScanAction,
 		gitssh.NewKnownHostsSetAction,
+		identity.NewAccessTokenRevokeAction,
+		identity.NewUserSettingsSetAction,
 		membership.NewProjectTransferOwnershipAction,
 		projectsettings.NewProjectMessagePolicyTestAction,
 		projectsettings.NewProjectMessagingPolicySetAction,
