@@ -25,9 +25,18 @@ Sie stammen aus keinem Live-Lauf.
   Default-Rolle bei gepaarten Aktionen die Rolle erhält. Weglassen löst
   die Rolle neu auf. `effectiveAgentRole` ist kein Schreibargument.
 
-Der Terraform-Adapter muss Formularänderungen im Plan sichtbar machen. Der
-Wire-Vertrag prüft Struktur und Version von `match.form`, kompiliert aber kein
-Preset und bestimmt nicht aus CEL, ob eine Form zu den Regeln passt.
+[`resource.tf`](resource.tf) verwendet die gepinnte Preset-Fixture über einen
+lokalen HTTPS-Stub. Der Terraform-Adapter zeigt beim Ändern der Kriterien die
+Entfernung einer nicht deklarierten Form im Plan. Bei unveränderten Kriterien
+erhält er die importierte Form. Der Wire-Vertrag prüft Struktur und Version,
+kompiliert aber kein Preset und leitet keine Form aus CEL ab.
+
+Bestätigte Abwesenheit erfordert den exakten [Item-404][item], dieselbe HTTPS-
+API-Basis, denselben Benutzer laut [`auth/me`][identity] und eine erfolgreiche
+Antwort für das kanonische [Elternprojekt][project]. Ohne diesen Nachweis
+bleibt der Zustand erhalten. Die Vor- und Nachprüfung meldet sichtbare
+Konkurrenz, kann jedoch gleichzeitige Änderungen bei Revision `0`, reine
+Metadatenänderungen oder Änderungen zwischen GET und DELETE nicht verhindern.
 
 [create]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_triggers.go#L385-L500
 [response]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/trigger_response.go#L107-L218
@@ -38,3 +47,6 @@ Preset und bestimmt nicht aus CEL, ob eine Form zu den Regeln passt.
 [if-match]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_access_constraints.go#L2063-L2079
 [revision]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_triggers.go#L1380-L1404
 [roles]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/trigger_installation_default_role_test.go#L532-L639
+[item]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_triggers.go#L1262-L1289
+[identity]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_auth.go#L811-L891
+[project]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_projects_core.go#L3928-L3984
