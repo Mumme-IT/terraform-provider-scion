@@ -62,7 +62,11 @@ func (testProvider) Configure(_ context.Context, _ provider.ConfigureRequest, re
 		resp.Diagnostics.AddError("Fixture configuration failed", "Invalid fixture certificate.")
 		return
 	}
-	client, err := hub.NewWithRootCAs(os.Getenv("SCION_F01_FIXTURE_ENDPOINT"), fixtureToken, roots)
+	token := os.Getenv("SCION_F01_FIXTURE_TOKEN")
+	if token == "" {
+		token = fixtureToken
+	}
+	client, err := hub.NewWithRootCAs(os.Getenv("SCION_F01_FIXTURE_ENDPOINT"), token, roots)
 	if err != nil {
 		resp.Diagnostics.AddError("Fixture configuration failed", err.Error())
 		return
