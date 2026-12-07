@@ -14,6 +14,26 @@ Der Agent verwendet die literale ID des vorhandenen Templates und ein GitHub-Tok
 - `scion_project_github_trigger_settings` prüft lesend CEL, Preset, Projektbindung, Repository, Installation, Berechtigungsmetadaten und Routing. Der Trigger bezieht seine Projekt-ID aus diesem Lookup. Ein Fehler im Lookup blockiert den Plan. Die Prüfung belegt weder Trigger-Schreibrechte noch Token-Ausstellung, Webhook-Zustellung oder einen Laufzeitstart.
 - Das Benutzer-Credential für CI hat die erforderlichen Leserechte sowie `trigger.list`, `trigger.read`, `trigger.create`, `trigger.update` und `trigger.delete`. Der Dispatch braucht `agent.create` und das Recht, die wirksame Agent-Rolle zu delegieren. App-Adminrechte sind dafür nicht vorausgesetzt.
 
+## Lokalen Build validieren
+
+Solange kein veröffentlichter Provider verfügbar ist, vom Stammverzeichnis des Repositorys aus einen lokalen Build validieren:
+
+```sh
+build_dir="$(mktemp -d)"
+go build -o "$build_dir/terraform-provider-scion" .
+cat > "$build_dir/terraform.rc" <<EOF
+provider_installation {
+  dev_overrides {
+    "registry.terraform.io/mumme-it/scion" = "$build_dir"
+  }
+  direct {}
+}
+EOF
+TF_CLI_CONFIG_FILE="$build_dir/terraform.rc" terraform -chdir=examples/github-pr-label validate
+```
+
+In diesem Modus `terraform init` auslassen. `terraform validate` benötigt weder Hub-Zugang noch Credentials und prüft das Beispiel gegen das lokale Provider-Schema. Die nachfolgenden Schritte für die geschützte Umgebung setzen eine freigegebene Installationsquelle voraus.
+
 ## Plan, Apply und Refresh
 
 Im Verzeichnis `examples/github-pr-label` arbeiten. `SCION_ENDPOINT` auf die HTTPS-Basis des Hub ohne `/api/v1` setzen. `SCION_TOKEN` aus der geschützten Umgebung beziehen. Das Token weder in Terraform-Variablen noch in `*.tfvars`, Ausgaben oder Logs übernehmen. So enthält die Konfiguration kein Provider-Secret für Plan oder State.
