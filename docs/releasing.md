@@ -5,8 +5,18 @@ Der Provider verwendet dieselbe Versionsnummer wie das verifizierte Scion-Stable
 ## Einmalige Einrichtung
 
 1. Verwende das öffentliche Repository `Mumme-IT/terraform-provider-scion`. Die [Terraform Registry](https://developer.hashicorp.com/terraform/registry/providers/publishing#writing-a-provider) verlangt `terraform-provider-<name>` als Repository-Namen.
-2. Verwende einen eigenen RSA-GPG-Schlüssel für Provider-Releases. Hinterlege den ASCII-armierten **privaten** Schlüssel als Actions-Secret `GPG_PRIVATE_KEY`. Hinterlege die zugehörige Passphrase als `PASSPHRASE`, wenn der Schlüssel geschützt ist. GitHub Actions stellt `GITHUB_TOKEN` selbst bereit.
+2. Verwende einen eigenen RSA-GPG-Schlüssel für Provider-Releases. Hinterlege den ASCII-armierten **privaten** Schlüssel als [Actions-Secret](https://github.com/Mumme-IT/terraform-provider-scion/settings/secrets/actions) `GPG_PRIVATE_KEY`. Hinterlege die zugehörige Passphrase als `PASSPHRASE`, wenn der Schlüssel geschützt ist. GitHub Actions stellt `GITHUB_TOKEN` selbst bereit.
 3. Hinterlege den **öffentlichen** GPG-Schlüssel bei den [Signing Keys der Terraform Registry](https://registry.terraform.io/settings/gpg-keys) für `mumme-it`. Dafür ist ein GitHub-Konto mit der nötigen Berechtigung für die Organisation erforderlich.
+
+Mit der GitHub CLI lässt sich das Secret setzen, ohne den privaten Schlüssel in eine Datei zu schreiben. Setze `FINGERPRINT` auf den Fingerabdruck des Release-Schlüssels:
+
+```sh
+gpg --armor --export-secret-keys "$FINGERPRINT" |
+  gh secret set GPG_PRIVATE_KEY --repo Mumme-IT/terraform-provider-scion
+gh secret set PASSPHRASE --repo Mumme-IT/terraform-provider-scion
+```
+
+Der zweite Befehl fragt die Passphrase interaktiv ab. Überspringe ihn, wenn der Schlüssel keine Passphrase hat. Exportiere für die Registry ausschließlich den Public Key mit `gpg --armor --export "$FINGERPRINT"`.
 
 ## Release erstellen
 

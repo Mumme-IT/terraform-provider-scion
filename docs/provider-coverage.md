@@ -80,9 +80,9 @@ Der Baseline-Vertrag bezieht sich auf [Scion `v0.4.0`](compatibility.md#prüfung
 - **O05/U01:** Nachrichten, Konversationen, Benachrichtigungen, Chat- und Attachment-Inhalte, SSE, `/metrics`, Logs, `/system/*`, Conduit, Artefakt-/Port-Views, Relay, Workstation-, Browser-, Callback-, Ingress- und Agent-Credential-Pfade gehören nicht zum normalen Providerablauf. Die Vergleichsflächen für SCIM-Protokoll, Snapshots mit Blob-Zugängen und Workspace-Migrationen erhalten keinen Terraform-Import.
 - **G04/I03/O02/B01/K03:** Ressourcen mit nachgerüsteter Hub-Bindung lehnen ungebundenen Alt-State ab. Verifiziere vor einem erneuten Import den ursprünglichen Hub, die verwaltende Identität, soweit erforderlich, und die vorhandene Objekt-ID. Erstelle gespeicherte Pläne ohne diese Bindung neu.
 
-## Offene Nachweise und Restumfang
+## Prüfstand und offene Nachweise
 
-- **Lokale Prüfmatrix:** Ein vollständiger Lauf auf beiden Pins muss den integrierten Stand prüfen. Jira- und Identity-Fixtures prüfen Lesepfade und Kernverträge auf beiden Pins, Action-Aufrufe erst ab Terraform 1.14.
+- **Lokale Prüfmatrix:** Der integrierte Code bei `c2ac91a` bestand die vollständige lokale Matrix mit Terraform 1.11.4 und 1.14.9. Der [GitHub-Actions-Lauf](https://github.com/Mumme-IT/terraform-provider-scion/actions/runs/47944466362) bestätigte beide Versionen. Jira- und Identity-Fixtures prüfen Lesepfade und Kernverträge auf beiden Pins, Action-Aufrufe erst ab Terraform 1.14.
 - **Versionsbelege:** U01 hat lokale Schema-, Import-, State- und Compiler-Nachweise. Gezielte Upstream-Handler-Tests für Gate, Projektauflösung und Warnungen erreichten das Zeitlimit. Dafür liegen [gepinnte Quellbefunde](research/scion-api.md#abweichungen-im-gepinnten-upstream), aber keine abgeschlossenen Handler-Läufe vor.
 - **Betreiber:** Kein ausgeführter T06-Ingress-Lauf in dieser Matrix. T07 und der Live-Anteil von T08 sind **blockiert**. Den Betreiberlauf über GitHub-App, Hub, Queue und Broker separat belegen. Ohne diesen Lauf gibt es keinen Nachweis eines gestarteten Agenten.
 
@@ -95,7 +95,7 @@ bash scripts/check-local.sh 1.11.4
 bash scripts/check-local.sh 1.14.9
 ```
 
-`.github/workflows/local-checks.yml` verwendet denselben Einstieg pro Terraform-Version in Pull Requests. Der Job holt Checkout, Tools und Module vor der lokalen Prüfung. Die Prüfung selbst braucht keine Zugriffe auf GitHub, Terraform Registry, Hub oder Broker. Das Skript baut `terraform-provider-scion` und lädt die Binary per Terraform-`dev_overrides`. `fmt` prüft die HCL-Dateien, `validate` prüft `examples/github-pr-label`. Das erzeugte Schema muss die benannten Kernverträge und `scion_secret.value_wo` auf beiden Versionen zeigen. Terraform 1.11.4 darf keine Actions zeigen; Terraform 1.14.9 muss Pause und Resume zeigen. Weitere registrierte Typen dürfen hinzukommen.
+`.github/workflows/local-checks.yml` verwendet denselben Einstieg pro Terraform-Version für Pull Requests, Pushes auf `main` und [Releases](releasing.md). Der Job holt Checkout, Tools und Module vor der lokalen Prüfung. Die Prüfung selbst braucht keine Zugriffe auf GitHub, Terraform Registry, Hub oder Broker. Das Skript baut `terraform-provider-scion` und lädt die Binary per Terraform-`dev_overrides`. `fmt` prüft die HCL-Dateien, `validate` prüft `examples/github-pr-label`. Das erzeugte Schema muss die benannten Kernverträge und `scion_secret.value_wo` auf beiden Versionen zeigen. Terraform 1.11.4 darf keine Actions zeigen; Terraform 1.14.9 muss Pause und Resume zeigen. Weitere registrierte Typen dürfen hinzukommen.
 
 Das Skript startet `go test ./...` auf beiden Pins ohne Testcache. Der Write-only-CLI-Fall und der Schedule-Kernvertrag müssen auf beiden Pins bestehen. Sieben benannte Action-Fixtures müssen auf Terraform 1.14.9 bestehen. Auf 1.11.4 erwartet das Skript für sie den ausgewiesenen Skip-Grund. Den optionalen U01-CEL-Replay mit zwei externen, gepinnten Quellbäumen weist das Skript getrennt als nicht ausgeführt aus. Unbekannte Skips sind Fehler. Die Ingress-Fixture mit Build-Tag und der Sandbox-Verifier gehören zu getrennten Teststufen.
 
