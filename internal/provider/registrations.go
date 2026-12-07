@@ -3,15 +3,18 @@ package provider
 import (
 	"context"
 
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/broker"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/experiments"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/githubapp"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/health"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/lookups"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/ruleproposal"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/scim"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/serviceaccount"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/trigger"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/triggeraction"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/triggerobservations"
 	"github.com/hashicorp/terraform-plugin-framework/action"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -22,6 +25,8 @@ import (
 
 func (*scionProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
+		broker.NewRuntimeBrokerDataSource,
+		broker.NewRuntimeBrokersDataSource,
 		experiments.NewAdminDataSource,
 		experiments.NewDataSource,
 		githubapp.NewAppDataSource,
@@ -37,15 +42,26 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		lookups.NewProjectGitHubTriggerSettings,
 		lookups.NewTemplate,
 		preset.NewDataSource,
+		ruleproposal.NewDetailDataSource,
+		ruleproposal.NewListDataSource,
 		scim.NewConfigDataSource,
 		scim.NewSCMProvidersDataSource,
 		scim.NewTokensDataSource,
 		serviceaccount.NewDataSource,
+		triggerobservations.NewTriggerDataSource,
+		triggerobservations.NewTriggerDialectsDataSource,
+		triggerobservations.NewTriggerEventDataSource,
+		triggerobservations.NewTriggerEventsDataSource,
+		triggerobservations.NewTriggerFiresDataSource,
+		triggerobservations.NewTriggerHistoryDataSource,
+		triggerobservations.NewTriggerPresetsDataSource,
+		triggerobservations.NewTriggersDataSource,
 	}
 }
 
 func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
+		broker.NewProjectProviderResource,
 		experiments.NewOverrideResource,
 		serviceaccount.NewResource,
 		trigger.NewResource,
@@ -54,12 +70,18 @@ func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 
 func (*scionProvider) Actions(context.Context) []func() action.Action {
 	return []func() action.Action{
+		broker.NewRuntimeBrokerUpdateAction,
 		githubapp.NewDiscoverInstallationsAction,
 		githubapp.NewSyncPermissionsAction,
+		ruleproposal.NewApprove,
+		ruleproposal.NewReject,
+		ruleproposal.NewWithdraw,
 		scim.NewConfigSetAction,
 		scim.NewTokenRevokeAction,
 		serviceaccount.NewVerifyAction,
 		triggeraction.NewPause,
 		triggeraction.NewResume,
+		triggerobservations.NewTriggerRenderAction,
+		triggerobservations.NewTriggerSimulateAction,
 	}
 }

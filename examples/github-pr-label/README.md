@@ -4,7 +4,7 @@ Das Beispiel verwaltet den Trigger `pr-label-review` in einem vorhandenen Scion-
 
 Der Agent verwendet die literale ID des vorhandenen Templates und ein GitHub-Token der Installation. Der feste Task liest den Kontext aus `SCION_TRIGGER_EVENT_FILE`. Die Definition enthält weder einen Checkout des PR-Branches noch einen Kommentar. Weil die Sender-Regel die Preset-Regeln ergänzt, bleibt `match.form` ungesetzt. GitHub App, Installation, Projekt, Routing und Template bleiben beim Betreiber.
 
-**Stand:** Das Beispiel nutzt die integrierten Lookups aus T02 und das Preset aus T03. Die abschließende Prüfung mit `terraform validate` folgt nach der Integration von T04. Automatisierte E2E-Tests sind zunächst zurückgestellt; der Betreiber prüft den Trigger selbst an einem Projekt. Dieses Beispiel belegt keinen Live-Lauf und erteilt keine Freigabe nach T08.
+**Stand:** `terraform validate` hat das Beispiel mit dem lokalen Provider-Build unter Terraform 1.11.4 und 1.14.9 geprüft. Automatisierte E2E-Tests sind zunächst zurückgestellt; der Betreiber prüft den Trigger selbst an einem Projekt. Dieses Beispiel belegt keinen Live-Lauf und erteilt keine Freigabe nach T08.
 
 ## Voraussetzungen
 
