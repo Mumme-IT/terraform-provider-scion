@@ -2,6 +2,9 @@ name: Local provider checks
 
 on:
   pull_request:
+  push:
+    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
