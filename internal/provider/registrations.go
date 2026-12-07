@@ -8,6 +8,7 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/credentials"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/experiments"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/githubapp"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/githubproject"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/health"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/lookups"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
@@ -46,6 +47,7 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		githubapp.NewInstallationDataSource,
 		githubapp.NewInstallationReportDataSource,
 		githubapp.NewInstallationsDataSource,
+		githubproject.NewStatusDataSource,
 		health.NewAdminHealthDataSource,
 		health.NewHubReadinessDataSource,
 		health.NewOIDCDiscoveryDataSource,
@@ -97,6 +99,10 @@ func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 		credentials.NewEnvVarResource,
 		credentials.NewSecretResource,
 		experiments.NewOverrideResource,
+		githubproject.NewExtraReposResource,
+		githubproject.NewGitIdentityResource,
+		githubproject.NewInstallationResource,
+		githubproject.NewPermissionsResource,
 		project.NewResource,
 		quota.NewEntitlementResource,
 		quota.NewLimitResource,
@@ -112,6 +118,7 @@ func (*scionProvider) Actions(context.Context) []func() action.Action {
 		broker.NewRuntimeBrokerUpdateAction,
 		githubapp.NewDiscoverInstallationsAction,
 		githubapp.NewSyncPermissionsAction,
+		githubproject.NewCheckAction,
 		ruleproposal.NewApprove,
 		ruleproposal.NewReject,
 		ruleproposal.NewWithdraw,
