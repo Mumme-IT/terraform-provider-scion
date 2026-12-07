@@ -25,7 +25,7 @@ var repoName = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 // NewExtraReposResource returns the resource for a project's entire extra read-only repository set.
 func NewExtraReposResource() resource.Resource { return &extraReposResource{} }
 
-type extraReposResource struct{ projectClient }
+type extraReposResource struct{ scopedResource }
 
 var (
 	_ resource.ResourceWithConfigure   = (*extraReposResource)(nil)
@@ -140,7 +140,7 @@ func (r extraReposResource) read(ctx context.Context, project string, diagnostic
 	return *view.ExtraRepos, true
 }
 
-func (v extraRepoView) state(ctx context.Context, project string, diagnostics *diag.Diagnostics) extraReposState {
+func (r extraReposResource) state(ctx context.Context, project string, v extraRepoView, diagnostics *diag.Diagnostics) extraReposState {
 	names := make([]string, 0, len(v.Repos))
 	statuses := make(map[string]string, len(v.Repos))
 	for _, entry := range v.Repos {
@@ -152,7 +152,7 @@ func (v extraRepoView) state(ctx context.Context, project string, diagnostics *d
 	diagnostics.Append(repoDiags...)
 	diagnostics.Append(statusDiags...)
 	return extraReposState{
-		singleton: importedProject(project), Repos: repos, Version: types.StringValue(v.Version),
+		singleton: r.projectState(project), Repos: repos, Version: types.StringValue(v.Version),
 		Policy: types.StringValue(v.Policy), Max: types.Int64Value(int64(v.Max)), Statuses: statusMap,
 	}
 }
@@ -163,7 +163,7 @@ func (r *extraReposResource) Create(ctx context.Context, req resource.CreateRequ
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if _, ok := r.initializeScope(ctx, resp.Private, &resp.Diagnostics); !ok {
+	if _, ok := r.initializeCreationScope(ctx, req.Plan, resp.Private, &resp.Diagnostics); !ok {
 		return
 	}
 	current, ok := r.read(ctx, plan.ProjectID.ValueString(), &resp.Diagnostics)
@@ -201,7 +201,7 @@ func (r *extraReposResource) Read(ctx context.Context, req resource.ReadRequest,
 		resp.State.RemoveResource(ctx)
 		return
 	}
-	state := current.state(ctx, project, &resp.Diagnostics)
+	state := r.state(ctx, project, current, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -254,7 +254,7 @@ func (r extraReposResource) put(ctx context.Context, plan extraReposState, versi
 		diagnostics.AddError("Cannot save extra repositories", err.Error()+". Review the current set and create a new plan before retrying.")
 		return extraReposState{}, false
 	}
-	state := result.state(ctx, project, diagnostics)
+	state := r.state(ctx, project, result, diagnostics)
 	if !plan.Repos.Equal(state.Repos) {
 		diagnostics.AddError("Unexpected saved extra repositories", "The Hub response did not confirm the requested complete repository set.")
 	}
@@ -304,6 +304,6 @@ func (r *extraReposResource) ImportState(ctx context.Context, req resource.Impor
 		resp.Diagnostics.AddError("Cannot import extra repositories", "The project has no extra repositories configured.")
 		return
 	}
-	state := current.state(ctx, req.ID, &resp.Diagnostics)
+	state := r.state(ctx, req.ID, current, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }

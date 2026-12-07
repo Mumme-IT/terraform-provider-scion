@@ -19,7 +19,7 @@ import (
 // NewInstallationResource returns the project GitHub installation binding resource.
 func NewInstallationResource() resource.Resource { return &installationResource{} }
 
-type installationResource struct{ projectClient }
+type installationResource struct{ scopedResource }
 
 var (
 	_ resource.ResourceWithConfigure   = (*installationResource)(nil)
@@ -45,10 +45,10 @@ type association struct {
 
 func (r installationResource) read(ctx context.Context, project string) (installationState, *bindingRights, error) {
 	view, err := r.github(ctx, project)
-	state := installationState{singleton: importedProject(project)}
 	if err != nil {
-		return state, nil, err
+		return installationState{}, nil, err
 	}
+	state := installationState{singleton: r.projectState(project)}
 	a := view.Association
 	var id *int64
 	if a == nil || json.Unmarshal(a.InstallationID, &id) != nil ||
@@ -105,7 +105,7 @@ func (r *installationResource) Create(ctx context.Context, req resource.CreateRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	caller, ok := r.initializeScope(ctx, resp.Private, &resp.Diagnostics)
+	caller, ok := r.initializeCreationScope(ctx, req.Plan, resp.Private, &resp.Diagnostics)
 	if !ok {
 		return
 	}
@@ -255,7 +255,7 @@ func (r installationResource) bind(ctx context.Context, plan installationState, 
 		// The PUT confirmed the saved association. Keep its identity, but
 		// do not invent the observations that the read could not verify.
 		diagnostics.AddError("Cannot verify saved GitHub binding", err.Error()+". The write confirmed the binding; review it before retrying.")
-		return installationState{singleton: importedProject(project), InstallationID: plan.InstallationID}, true
+		return installationState{singleton: r.projectState(project), InstallationID: plan.InstallationID}, true
 	}
 	return current, checkBindingOwner(plan, current, diagnostics)
 }

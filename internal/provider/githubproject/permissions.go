@@ -91,9 +91,9 @@ func permissionsFromState(s permissionsState) (string, tokenPermissions) {
 	}
 }
 
-func (p tokenPermissions) state(project string) permissionsState {
+func (p tokenPermissions) state(project singleton) permissionsState {
 	return permissionsState{
-		singleton: importedProject(project),
+		singleton: project,
 		Contents:  stringOrNull(p.Contents), PullRequests: stringOrNull(p.PullRequests),
 		Issues: stringOrNull(p.Issues), Metadata: stringOrNull(p.Metadata),
 		Checks: stringOrNull(p.Checks), Actions: stringOrNull(p.Actions),
@@ -136,7 +136,7 @@ func readPermissions(ctx context.Context, c projectClient, project string) (perm
 		validatePermissions(*current) != nil || !maps.Equal(p.Requested, current.requested()) {
 		return state, nil, errors.New("the Hub returned inconsistent stored and requested permissions; review the setting and retry")
 	}
-	state = current.state(project)
+	state = current.state(c.projectState(project))
 	state.AppGrantKnown = types.BoolPointerValue(p.AppGrantKnown)
 	var grantDiags, effectiveDiags, cappedDiags, capReasonDiags diag.Diagnostics
 	state.AppGranted, grantDiags = types.MapValueFrom(ctx, types.StringType, p.AppGranted)

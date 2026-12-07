@@ -89,21 +89,29 @@ func singletonSchema(description string) schema.Schema {
 				Required: true, Validators: []validator.String{uuidValidator{}},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
+			endpointFingerprintAttribute: schema.StringAttribute{
+				Computed:    true,
+				Description: "Fingerprint of the Hub API endpoint, without credentials.",
+			},
 		},
 	}
 }
 
 type singleton struct {
-	ID        types.String `tfsdk:"id"`
-	ProjectID types.String `tfsdk:"project_id"`
-}
-
-func importedProject(id string) singleton {
-	return singleton{ID: types.StringValue(id), ProjectID: types.StringValue(id)}
+	ID                  types.String `tfsdk:"id"`
+	ProjectID           types.String `tfsdk:"project_id"`
+	EndpointFingerprint types.String `tfsdk:"endpoint_fingerprint"`
 }
 
 type projectClient struct {
 	client *hub.Client
+}
+
+func (c projectClient) projectState(id string) singleton {
+	return singleton{
+		ID: types.StringValue(id), ProjectID: types.StringValue(id),
+		EndpointFingerprint: types.StringValue(c.client.EndpointFingerprint()),
+	}
 }
 
 func (c *projectClient) configure(data any, diagnostics *diag.Diagnostics) {

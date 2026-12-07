@@ -14,12 +14,12 @@ import (
 // return a default even when no override exists. The read function must
 // independently establish whether an override exists.
 type overrideResource[State any, Value comparable] struct {
-	projectClient
+	scopedResource
 	suffix, route, label string
 	settingsSchema       schema.Schema
 	read                 func(context.Context, projectClient, string) (State, *Value, error)
 	fromState            func(State) (string, Value)
-	confirmedState       func(Value, string) State
+	confirmedState       func(Value, singleton) State
 	validate             func(Value) error
 }
 
@@ -37,7 +37,7 @@ func (r *overrideResource[S, V]) Create(ctx context.Context, req resource.Create
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if _, ok := r.initializeScope(ctx, resp.Private, &resp.Diagnostics); !ok {
+	if _, ok := r.initializeCreationScope(ctx, req.Plan, resp.Private, &resp.Diagnostics); !ok {
 		return
 	}
 	if state, ok := r.save(ctx, plan, nil, &resp.Diagnostics); ok {
@@ -115,7 +115,7 @@ func (r *overrideResource[S, V]) save(ctx context.Context, plan S, expected *V, 
 	if err != nil {
 		// Record only the fields confirmed by the write.
 		diagnostics.AddError("Cannot verify saved "+r.label, err.Error()+". The write confirmed the override; review it before retrying.")
-		return r.confirmedState(desired, project), true
+		return r.confirmedState(desired, r.projectState(project)), true
 	}
 	if stored == nil || *stored != desired {
 		diagnostics.AddError("Cannot verify saved "+r.label, "The subsequent read did not confirm the requested override. Review the stored override; if newly created, import it with the project UUID.")

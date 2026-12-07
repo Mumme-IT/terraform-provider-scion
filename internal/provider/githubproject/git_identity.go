@@ -57,9 +57,9 @@ func gitIdentityFromState(s gitIdentityState) (string, gitIdentity) {
 	return s.ProjectID.ValueString(), gitIdentity{Mode: s.Mode.ValueString(), Name: s.Name.ValueString(), Email: s.Email.ValueString()}
 }
 
-func (identity gitIdentity) state(project string) gitIdentityState {
+func (identity gitIdentity) state(project singleton) gitIdentityState {
 	return gitIdentityState{
-		singleton: importedProject(project), Mode: types.StringValue(identity.Mode),
+		singleton: project, Mode: types.StringValue(identity.Mode),
 		Name: stringOrNull(identity.Name), Email: stringOrNull(identity.Email),
 	}
 }
@@ -88,5 +88,5 @@ func readGitIdentity(ctx context.Context, c projectClient, project string) (gitI
 	if record.Identity == nil || *record.Identity != current {
 		return state, nil, errors.New("the Hub returned inconsistent project and settings identities; review the setting and retry")
 	}
-	return current.state(project), &current, nil
+	return current.state(c.projectState(project)), &current, nil
 }

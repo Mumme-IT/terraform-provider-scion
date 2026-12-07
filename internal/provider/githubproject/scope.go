@@ -7,9 +7,32 @@ import (
 
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 const scopeKey = "github_project_scope_v1"
+const endpointFingerprintAttribute = "endpoint_fingerprint"
+
+type scopedResource struct{ projectClient }
+
+func (r *scopedResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Terraform can send prior private data with null state while planning a replacement.
+	scope, ok := readStateScope(ctx, req.Private, !req.State.Raw.IsNull(), &resp.Diagnostics)
+	if !ok || (scope.Endpoint != "" && !r.verifyStateEndpoint(scope, &resp.Diagnostics)) {
+		return
+	}
+	// Do not turn a no-op into an update when upgrading state without refresh.
+	if req.Plan.Raw.IsNull() || req.Plan.Raw.Equal(req.State.Raw) || r.client == nil {
+		return
+	}
+	// Create does not receive Terraform's planned private data, including
+	// during a create-before-destroy replacement.
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(endpointFingerprintAttribute),
+		types.StringValue(r.client.EndpointFingerprint()))...)
+}
 
 type principal struct {
 	ID   string `json:"id"`
@@ -59,6 +82,23 @@ func (c projectClient) identifyCaller(ctx context.Context, diagnostics *diag.Dia
 	return caller, true
 }
 
+func (c projectClient) initializeCreationScope(ctx context.Context, plan tfsdk.Plan, private scopeWriter, diagnostics *diag.Diagnostics) (hubCaller, bool) {
+	var fingerprint types.String
+	diagnostics.Append(plan.GetAttribute(ctx, path.Root(endpointFingerprintAttribute), &fingerprint)...)
+	if diagnostics.HasError() {
+		return hubCaller{}, false
+	}
+	if fingerprint.ValueString() == "" {
+		diagnostics.AddError("Unverified project GitHub create plan", "Create a new plan with the intended Hub API endpoint configured before applying.")
+		return hubCaller{}, false
+	}
+	if c.client == nil || c.client.EndpointFingerprint() != fingerprint.ValueString() {
+		diagnostics.AddError("Project GitHub Hub endpoint changed since planning", "Apply with the Hub API endpoint recorded in the plan.")
+		return hubCaller{}, false
+	}
+	return c.initializeScope(ctx, private, diagnostics)
+}
+
 // Only Create and explicit Import may establish a scope. Save it before any
 // write so a confirmed partial Create result is bound too.
 func (c projectClient) initializeScope(ctx context.Context, private scopeWriter, diagnostics *diag.Diagnostics) (hubCaller, bool) {
@@ -76,20 +116,35 @@ func (c projectClient) initializeScope(ctx context.Context, private scopeWriter,
 	return caller, !diagnostics.HasError()
 }
 
-func (c projectClient) verifyScope(ctx context.Context, private scopeReader, diagnostics *diag.Diagnostics) (hubCaller, bool) {
+func readStateScope(ctx context.Context, private scopeReader, required bool, diagnostics *diag.Diagnostics) (stateScope, bool) {
 	raw, diags := private.GetKey(ctx, scopeKey)
 	diagnostics.Append(diags...)
 	if diagnostics.HasError() {
-		return hubCaller{}, false
+		return stateScope{}, false
+	}
+	if len(raw) == 0 && !required {
+		return stateScope{}, true
 	}
 	var scope stateScope
 	if len(raw) == 0 || json.Unmarshal(raw, &scope) != nil || scope.Endpoint == "" || !scope.Principal.valid() {
 		diagnostics.AddError("Unverified project GitHub state scope",
 			"Verify the original Hub, principal and project independently. Back up the state, remove this resource address from state without destroying the remote setting, then re-import it using the project UUID.")
-		return hubCaller{}, false
+		return stateScope{}, false
 	}
+	return scope, true
+}
+
+func (c projectClient) verifyStateEndpoint(scope stateScope, diagnostics *diag.Diagnostics) bool {
 	if c.client == nil || c.client.EndpointFingerprint() != scope.Endpoint {
 		diagnostics.AddError("Project GitHub Hub endpoint changed", "Use the same Hub API endpoint recorded in this resource's state.")
+		return false
+	}
+	return true
+}
+
+func (c projectClient) verifyScope(ctx context.Context, private scopeReader, diagnostics *diag.Diagnostics) (hubCaller, bool) {
+	scope, ok := readStateScope(ctx, private, true, diagnostics)
+	if !ok || !c.verifyStateEndpoint(scope, diagnostics) {
 		return hubCaller{}, false
 	}
 	caller, ok := c.identifyCaller(ctx, diagnostics)
