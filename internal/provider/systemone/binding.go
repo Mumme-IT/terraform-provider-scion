@@ -42,7 +42,7 @@ func (*bindingResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 		Description: "Manages one System One instance allowlist entry in a project. Import with project UUID/instance name. Requires the hub.system_one experiment and project System One management authority. Use a single writer per project and instance pair; the Hub provides no conditional write for that entry.",
 		Attributes: map[string]schema.Attribute{
 			"id":     schema.StringAttribute{Computed: true, Description: "Project UUID and instance name separated by a slash."},
-			"caller": schema.StringAttribute{Computed: true, Description: "Hub principal and credential boundary verified for this binding."},
+			"caller": schema.StringAttribute{Computed: true, Description: callerDescription},
 			"project_id": schema.StringAttribute{
 				Required: true, Validators: []validator.String{uuidValidator},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},

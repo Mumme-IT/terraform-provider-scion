@@ -37,7 +37,7 @@ func (*instanceResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 		Description: "Manages an instance addressed by name, with a Hub-assigned UUID. Import using the exact instance name. Changes require replacement. Remove all project bindings before destroying or replacing an instance. Use a single writer per name. Requires the hub.system_one experiment. " + adminAccess,
 		Attributes: map[string]schema.Attribute{
 			"id":     schema.StringAttribute{Computed: true, Description: "Hub-assigned instance UUID."},
-			"caller": schema.StringAttribute{Computed: true, Description: "Hub principal and credential boundary verified for this instance."},
+			"caller": schema.StringAttribute{Computed: true, Description: callerDescription},
 			"name": schema.StringAttribute{
 				Required: true, Validators: []validator.String{nameValidator},
 			},

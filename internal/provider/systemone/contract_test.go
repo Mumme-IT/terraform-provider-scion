@@ -13,6 +13,7 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 	"github.com/hashicorp/terraform-plugin-framework/action"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -41,9 +42,15 @@ type reply struct {
 	status         int
 	body           string
 	check          func(string)
+	token          string
 }
 
 func tlsContract(t *testing.T, replies ...reply) *hub.Client {
+	t.Helper()
+	return tlsClient(t, tlsContractServer(t, replies...), "local-fixture-session")
+}
+
+func tlsContractServer(t *testing.T, replies ...reply) *httptest.Server {
 	t.Helper()
 	var count atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -57,8 +64,11 @@ func tlsContract(t *testing.T, replies ...reply) *hub.Client {
 		if req.Method != want.method || req.URL.RequestURI() != want.target {
 			t.Errorf("request %d = %s %s; want %s %s", index, req.Method, req.URL.RequestURI(), want.method, want.target)
 		}
-		if req.Header.Get("Authorization") != "Bearer local-fixture-session" {
-			t.Error("authorization header missing")
+		if want.token == "" {
+			want.token = "local-fixture-session"
+		}
+		if req.Header.Get("Authorization") != "Bearer "+want.token {
+			t.Error("unexpected authorization header")
 		}
 		input, err := io.ReadAll(req.Body)
 		if err != nil {
@@ -80,9 +90,14 @@ func tlsContract(t *testing.T, replies ...reply) *hub.Client {
 			t.Errorf("got %d requests; want %d", n, len(replies))
 		}
 	})
+	return server
+}
+
+func tlsClient(t *testing.T, server *httptest.Server, token string) *hub.Client {
+	t.Helper()
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
-	client, err := hub.NewWithRootCAs(server.URL, "local-fixture-session", roots)
+	client, err := hub.NewWithRootCAs(server.URL, token, roots)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +106,10 @@ func tlsContract(t *testing.T, replies ...reply) *hub.Client {
 
 func authReply() reply {
 	return reply{method: "GET", target: "/api/v1/auth/me", status: 200, body: session}
+}
+
+func fixtureCaller(client *hub.Client) string {
+	return callerFingerprint(client.EndpointFingerprint(), "user", "hub-admin", "interactive", "hub")
 }
 
 func beforeCreate() []reply {
@@ -305,7 +324,7 @@ func TestInstanceRefreshAbsence(t *testing.T) {
 			_, _, state := instanceInputs(t, r)
 			model := instanceModel{
 				ID: types.StringValue(instanceID), Name: types.StringValue("example"),
-				Caller: types.StringValue("user/hub-admin/interactive/hub"), Scopes: types.ListNull(types.StringType),
+				Caller: types.StringValue(fixtureCaller(r.client)), Scopes: types.ListNull(types.StringType),
 			}
 			if diags := state.Set(ctx, model); diags.HasError() {
 				t.Fatal(diags)
@@ -341,7 +360,7 @@ func TestInstanceDeleteVerifiesAbsenceAfterUnknownOutcome(t *testing.T) {
 			_, _, state := instanceInputs(t, r)
 			model := instanceModel{
 				ID: types.StringValue(instanceID), Name: types.StringValue("example"),
-				Caller: types.StringValue("user/hub-admin/interactive/hub"), Scopes: types.ListNull(types.StringType),
+				Caller: types.StringValue(fixtureCaller(r.client)), Scopes: types.ListNull(types.StringType),
 			}
 			if diags := state.Set(ctx, model); diags.HasError() {
 				t.Fatal(diags)
@@ -364,7 +383,7 @@ func TestInstanceDeleteDoesNotPruneBindings(t *testing.T) {
 	_, _, state := instanceInputs(t, r)
 	model := instanceModel{
 		ID: types.StringValue(instanceID), Name: types.StringValue("example"),
-		Caller: types.StringValue("user/hub-admin/interactive/hub"), Scopes: types.ListNull(types.StringType),
+		Caller: types.StringValue(fixtureCaller(client)), Scopes: types.ListNull(types.StringType),
 	}
 	if diags := state.Set(ctx, model); diags.HasError() {
 		t.Fatal(diags)
@@ -431,7 +450,7 @@ func TestBindingRetainsStateOnScopeAndGateErrors(t *testing.T) {
 			var schema resource.SchemaResponse
 			r.Schema(ctx, resource.SchemaRequest{}, &schema)
 			state := tfsdk.State{Schema: schema.Schema}
-			model := newBindingState(projectID, "example", "user/hub-admin/interactive/hub")
+			model := newBindingState(projectID, "example", fixtureCaller(r.client))
 			if diags := state.Set(ctx, model); diags.HasError() {
 				t.Fatal(diags)
 			}
@@ -439,6 +458,81 @@ func TestBindingRetainsStateOnScopeAndGateErrors(t *testing.T) {
 			r.Read(ctx, resource.ReadRequest{State: state}, &result)
 			if !result.Diagnostics.HasError() || !result.State.Raw.Equal(state.Raw) {
 				t.Fatal("binding lost state")
+			}
+		})
+	}
+}
+
+func TestStoredCallerIsBoundToHubEndpoint(t *testing.T) {
+	ctx := context.Background()
+	const renewedToken = "renewed-fixture-session"
+	renewedAuth := authReply()
+	renewedAuth.token = renewedToken
+	instanceRead := reply{method: "GET", target: itemPath, status: 200, body: item}
+	bindingRead := reply{method: "GET", target: bindingPath, status: 200,
+		body: `{"projectId":"` + projectID + `","instances":["example"]}`}
+	renewedInstanceRead, renewedBindingRead := instanceRead, bindingRead
+	renewedInstanceRead.token, renewedBindingRead.token = renewedToken, renewedToken
+
+	original := tlsContractServer(t,
+		authReply(), instanceRead, renewedAuth, renewedInstanceRead,
+		authReply(), bindingRead, renewedAuth, renewedBindingRead)
+	oldClient := tlsClient(t, original, "local-fixture-session")
+	renewedClient := tlsClient(t, original, renewedToken)
+	// The other Hub returns the same principal and credential boundary. It
+	// must receive no System One requests during refresh or delete.
+	otherClient := tlsContract(t, authReply(), authReply(), authReply(), authReply())
+
+	for _, target := range []struct {
+		name     string
+		resource resource.Resource
+		importID string
+	}{
+		{"instance", NewInstanceResource(), "example"},
+		{"binding", NewProjectBindingResource(), projectID + "/example"},
+	} {
+		t.Run(target.name, func(t *testing.T) {
+			configure := func(client *hub.Client) {
+				t.Helper()
+				var response resource.ConfigureResponse
+				target.resource.(resource.ResourceWithConfigure).Configure(ctx, resource.ConfigureRequest{ProviderData: client}, &response)
+				if response.Diagnostics.HasError() {
+					t.Fatal(response.Diagnostics)
+				}
+			}
+			var schema resource.SchemaResponse
+			target.resource.Schema(ctx, resource.SchemaRequest{}, &schema)
+			configure(oldClient)
+			imported := resource.ImportStateResponse{State: tfsdk.State{Schema: schema.Schema}}
+			target.resource.(resource.ResourceWithImportState).ImportState(ctx, resource.ImportStateRequest{ID: target.importID}, &imported)
+			if imported.Diagnostics.HasError() {
+				t.Fatal(imported.Diagnostics)
+			}
+			var caller types.String
+			if diags := imported.State.GetAttribute(ctx, path.Root("caller"), &caller); diags.HasError() {
+				t.Fatal(diags)
+			}
+			if caller.ValueString() != fixtureCaller(oldClient) || len(caller.ValueString()) != 64 {
+				t.Fatal("state does not contain the caller fingerprint")
+			}
+
+			configure(renewedClient)
+			read := resource.ReadResponse{State: imported.State}
+			target.resource.Read(ctx, resource.ReadRequest{State: imported.State}, &read)
+			if read.Diagnostics.HasError() || !read.State.Raw.Equal(imported.State.Raw) {
+				t.Fatal("renewing the token changed or invalidated state", read.Diagnostics)
+			}
+
+			configure(otherClient)
+			read = resource.ReadResponse{State: imported.State}
+			target.resource.Read(ctx, resource.ReadRequest{State: imported.State}, &read)
+			if !read.Diagnostics.HasError() || !read.State.Raw.Equal(imported.State.Raw) {
+				t.Fatal("refresh did not refuse the new endpoint and retain state", read.Diagnostics)
+			}
+			deleted := resource.DeleteResponse{State: imported.State}
+			target.resource.Delete(ctx, resource.DeleteRequest{State: imported.State}, &deleted)
+			if !deleted.Diagnostics.HasError() || !deleted.State.Raw.Equal(imported.State.Raw) {
+				t.Fatal("delete did not refuse the new endpoint and retain state", deleted.Diagnostics)
 			}
 		})
 	}

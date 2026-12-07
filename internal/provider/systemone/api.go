@@ -3,6 +3,7 @@ package systemone
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,8 +17,9 @@ import (
 )
 
 const (
-	gate        = "hub.system_one"
-	adminAccess = "The Hub System One admin routes require a pre-supplied interactive session credential and System One instance permissions. User access tokens cannot use these routes."
+	gate              = "hub.system_one"
+	adminAccess       = "The Hub System One admin routes require a pre-supplied interactive session credential and System One instance permissions. User access tokens cannot use these routes."
+	callerDescription = "Fingerprint of the Hub API endpoint, principal, and credential boundary. Renewing a token within that boundary does not change the fingerprint. It does not detect DNS changes or a different Hub served at the same endpoint."
 )
 
 var (
@@ -86,8 +88,8 @@ func uncertain(response hub.Response) bool {
 	return response.StatusCode < 400 || response.StatusCode >= 500 || response.StatusCode == http.StatusRequestTimeout
 }
 
-// caller records only identity and credential boundary. A refreshed credential
-// for the same principal and boundary can continue to manage existing state.
+// caller verifies the configured endpoint and authenticated identity without
+// storing the endpoint, principal ID, or credential in plaintext.
 func (c connection) caller(ctx context.Context, prior string) (string, error) {
 	var me struct {
 		ID    string    `json:"id"`
@@ -105,11 +107,16 @@ func (c connection) caller(ctx context.Context, prior string) (string, error) {
 		!(me.Scope == "hub" || me.Cred == "uat" && projectScoped && uuidPattern.MatchString(project)) {
 		return "", errors.New("the Hub did not confirm a user identity and credential boundary")
 	}
-	caller := strings.Join([]string{me.Kind, me.ID, me.Cred, me.Scope}, "/")
+	caller := callerFingerprint(c.client.EndpointFingerprint(), me.Kind, me.ID, me.Cred, me.Scope)
 	if prior != "" && caller != prior {
-		return "", errors.New("the current caller or credential boundary differs from the stored caller; verify the provider configuration")
+		return "", errors.New("the current Hub endpoint, principal, or credential boundary differs from the stored fingerprint; verify the provider configuration")
 	}
 	return caller, nil
+}
+
+func callerFingerprint(endpoint, principalKind, principalID, credentialKind, scope string) string {
+	identity := strings.Join([]string{endpoint, principalKind, principalID, credentialKind, scope}, "/")
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
 }
 
 type instanceIdentity struct {
