@@ -18,12 +18,12 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-// NewTemplateResource returns the metadata-only template resource.
+// NewTemplateResource returns the template resource.
 func NewTemplateResource() resource.Resource {
 	return &metadataResource{kind: templateKind}
 }
 
-// NewHarnessConfigResource returns the metadata-only harness config resource.
+// NewHarnessConfigResource returns the harness config resource.
 func NewHarnessConfigResource() resource.Resource {
 	return &metadataResource{kind: harnessConfigKind}
 }
@@ -74,8 +74,18 @@ type templateModel struct {
 	BaseTemplate         types.String `tfsdk:"base_template"`
 }
 
-type harnessResourceModel struct {
+type resourceFields struct {
 	itemFields
+	contentFields
+}
+
+type templateResourceModel struct {
+	templateModel
+	contentFields
+}
+
+type harnessResourceModel struct {
+	resourceFields
 	InitialHarness types.String `tfsdk:"initial_harness"`
 }
 
@@ -118,7 +128,10 @@ func (r *metadataResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 			}},
 		},
 	}
-	description := "Manages " + string(r.kind) + " metadata only. Metadata updates require a single writer. " +
+	for name, attribute := range contentAttributes(attrs["manifest"].(schema.ListNestedAttribute)) {
+		attrs[name] = attribute
+	}
+	description := "Manages " + string(r.kind) + " metadata and optionally the complete content manifest. All updates require a single writer. " +
 		"Destroy deletes the catalog entry but retains stored files."
 	if r.kind == templateKind {
 		attrs["default_harness_config"] = schema.StringAttribute{Computed: true}
@@ -150,7 +163,7 @@ func (r *metadataResource) ValidateConfig(ctx context.Context, req resource.Vali
 	}
 }
 
-func (r *metadataResource) validate(model itemFields, harness types.String, diags *diag.Diagnostics) {
+func (r *metadataResource) validate(model resourceFields, harness types.String, diags *diag.Diagnostics) {
 	validateScope(model.scopeFields, diags)
 	if !model.Name.IsUnknown() && !validName(model.Name.ValueString()) {
 		diags.AddAttributeError(path.Root("name"), "Invalid Catalog Name", "Use a nonempty single path component as the name.")
@@ -162,6 +175,7 @@ func (r *metadataResource) validate(model itemFields, harness types.String, diag
 	if r.kind == harnessConfigKind && !harness.IsUnknown() && harness.ValueString() == "" {
 		diags.AddAttributeError(path.Root("initial_harness"), "Missing Initial Harness", "Supply the harness to use at creation.")
 	}
+	model.contentFields.validate(diags)
 }
 
 func validateScope(fields scopeFields, diags *diag.Diagnostics) {
@@ -176,30 +190,38 @@ func validateScope(fields scopeFields, diags *diag.Diagnostics) {
 
 // load reads the common attributes while keeping family-specific schema fields
 // out of resources that cannot populate them.
-func (r *metadataResource) load(ctx context.Context, get func(context.Context, any) diag.Diagnostics, diags *diag.Diagnostics) (itemFields, types.String) {
+func (r *metadataResource) load(ctx context.Context, get func(context.Context, any) diag.Diagnostics, diags *diag.Diagnostics) (resourceFields, types.String) {
 	if r.kind == templateKind {
-		var model templateModel
+		var model templateResourceModel
 		diags.Append(get(ctx, &model)...)
-		return model.itemFields, types.StringNull()
+		return resourceFields{model.itemFields, model.contentFields}, types.StringNull()
 	}
 	var model harnessResourceModel
 	diags.Append(get(ctx, &model)...)
-	return model.itemFields, model.InitialHarness
+	return model.resourceFields, model.InitialHarness
 }
 
-func (r *metadataResource) save(ctx context.Context, state *tfsdk.State, item catalogItem, initialHarness types.String, diags *diag.Diagnostics) {
+func (r *metadataResource) save(ctx context.Context, state *tfsdk.State, item catalogItem, initialHarness types.String, content contentFields, diags *diag.Diagnostics) {
 	fields, manifestDiags := item.fields(ctx, r.kind)
 	diags.Append(manifestDiags...)
+	content.ManagedFiles = types.ListNull(manifestElementType)
+	if !content.ContentFiles.IsNull() && item.publishedManifest(item.Files) {
+		content.ManagedFiles = fields.Manifest
+	}
+	content.NeedsRecovery = types.BoolValue(content.NeedsRecovery.ValueBool())
 	if diags.HasError() {
 		return
 	}
 	if r.kind == templateKind {
-		diags.Append(state.Set(ctx, templateModel{
-			itemFields: fields, DefaultHarnessConfig: types.StringValue(item.DefaultHarnessConfig),
-			BaseTemplate: types.StringValue(item.BaseTemplate),
+		diags.Append(state.Set(ctx, templateResourceModel{
+			templateModel: templateModel{
+				itemFields: fields, DefaultHarnessConfig: types.StringValue(item.DefaultHarnessConfig),
+				BaseTemplate: types.StringValue(item.BaseTemplate),
+			},
+			contentFields: content,
 		})...)
 	} else {
-		diags.Append(state.Set(ctx, harnessResourceModel{fields, initialHarness})...)
+		diags.Append(state.Set(ctx, harnessResourceModel{resourceFields{fields, content}, initialHarness})...)
 	}
 }
 
@@ -224,11 +246,8 @@ func (item catalogItem) fields(ctx context.Context, kind catalogKind) (itemField
 	if id.scope.id != "" {
 		scopeID = types.StringValue(id.scope.id)
 	}
-	files := item.Files
-	if files == nil {
-		files = []manifestFile{}
-	}
-	manifest, diags := types.ListValueFrom(ctx, manifestElementType, files)
+	var diags diag.Diagnostics
+	manifest := manifestList(ctx, item.Files, &diags)
 	return itemFields{
 		scopeFields: scopeFields{types.StringValue(id.scope.kind), scopeID},
 		ID:          types.StringValue(id.String()), ObjectID: types.StringValue(id.object),
@@ -265,6 +284,10 @@ func (r *metadataResource) Create(ctx context.Context, req resource.CreateReques
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	files := model.applyManifest(ctx, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	scope := model.catalogScope()
 	if err := verifyScope(ctx, r.client, scope, true); err != nil {
 		catalogError(&resp.Diagnostics, "Verify scope for", r.kind, scope, err)
@@ -279,6 +302,10 @@ func (r *metadataResource) Create(ctx context.Context, req resource.CreateReques
 		Method: http.MethodPost, Segments: []string{r.kind.collection()}, Body: input,
 	}, &result, http.StatusCreated)
 	if err != nil {
+		var failure *hub.APIError
+		if len(files) > 0 && errors.As(err, &failure) && failure.StatusCode == http.StatusConflict {
+			err = errors.New("Hub rejected catalog creation (HTTP 409). If a previous apply retained the entry, untaint it and plan again. To manage an untracked entry, import its scoped ID and explicitly assume content ownership")
+		}
 		catalogError(&resp.Diagnostics, "Create", r.kind, scope, err)
 		return
 	}
@@ -291,20 +318,35 @@ func (r *metadataResource) Create(ctx context.Context, req resource.CreateReques
 		catalogError(&resp.Diagnostics, "Verify creation of", r.kind, scope, errors.New("Hub did not return the new object UUID in the requested scope"))
 		return
 	}
-	item, err := (catalogAPI{r.client, r.kind}).read(ctx, id)
+	api := catalogAPI{r.client, r.kind}
+	item, err := api.read(ctx, id)
 	if err == nil {
 		err = checkWriteResult(item, input.metadataFields, input.Slug == "")
 	}
 	if err != nil {
+		if len(files) > 0 && created.validate(r.kind, scope, id.object) == nil {
+			model.NeedsRecovery = types.BoolValue(true)
+			r.save(ctx, &resp.State, created, harness, model.contentFields, &resp.Diagnostics)
+		}
 		catalogError(&resp.Diagnostics, "Verify creation of", r.kind, scope, fmt.Errorf("%w; use import ID %s to recover the existing entry", err, id))
 		return
 	}
-	r.save(ctx, &resp.State, item, harness, &resp.Diagnostics)
+	if len(files) > 0 {
+		published, err := api.publish(ctx, id, item, files, model.contentFields)
+		if err != nil {
+			model.NeedsRecovery = types.BoolValue(true)
+			r.save(ctx, &resp.State, item, harness, model.contentFields, &resp.Diagnostics)
+			catalogError(&resp.Diagnostics, "Publish", r.kind, scope, fmt.Errorf("%w; Terraform retained %s. Untaint the resource and plan again to resume with the same object", err, id))
+			return
+		}
+		item = published
+	}
+	r.save(ctx, &resp.State, item, harness, model.contentFields, &resp.Diagnostics)
 }
 
 func (r *metadataResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	model, harness := r.load(ctx, req.State.Get, &resp.Diagnostics)
-	id, ok := r.checkedID(ctx, model, false, &resp.Diagnostics)
+	id, ok := r.checkedID(ctx, model.itemFields, false, &resp.Diagnostics)
 	if !ok {
 		return
 	}
@@ -313,13 +355,13 @@ func (r *metadataResource) Read(ctx context.Context, req resource.ReadRequest, r
 		catalogError(&resp.Diagnostics, "Read", r.kind, id.scope, err)
 		return
 	}
-	r.save(ctx, &resp.State, item, harness, &resp.Diagnostics)
+	r.save(ctx, &resp.State, item, harness, model.contentFields, &resp.Diagnostics)
 }
 
 func (r *metadataResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	prior, harness := r.load(ctx, req.State.Get, &resp.Diagnostics)
 	model, _ := r.load(ctx, req.Plan.Get, &resp.Diagnostics)
-	id, ok := r.checkedID(ctx, prior, true, &resp.Diagnostics)
+	id, ok := r.checkedID(ctx, prior.itemFields, true, &resp.Diagnostics)
 	if !ok {
 		return
 	}
@@ -331,6 +373,10 @@ func (r *metadataResource) Update(ctx context.Context, req resource.UpdateReques
 		catalogError(&resp.Diagnostics, "Update", r.kind, id.scope, errors.New("cannot update an object outside its stored scope"))
 		return
 	}
+	files := model.applyManifest(ctx, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	api := catalogAPI{r.client, r.kind}
 	item, err := api.read(ctx, id)
 	if err != nil {
@@ -340,6 +386,16 @@ func (r *metadataResource) Update(ctx context.Context, req resource.UpdateReques
 	if item.metadataFields != prior.metadata() {
 		catalogError(&resp.Diagnostics, "Update", r.kind, id.scope, errors.New("Hub metadata changed after planning; refresh and plan again"))
 		return
+	}
+	if len(files) > 0 {
+		if !item.contentMatchesState(ctx, prior.itemFields, &resp.Diagnostics) {
+			catalogError(&resp.Diagnostics, "Update", r.kind, id.scope, errors.New("Hub content changed after planning; refresh and plan again"))
+			return
+		}
+		if err := model.checkTakeover(prior, item); err != nil {
+			catalogError(&resp.Diagnostics, "Update", r.kind, id.scope, err)
+			return
+		}
 	}
 	desired := model.metadata()
 	if model.Slug.IsUnknown() || model.Slug.IsNull() {
@@ -366,7 +422,25 @@ func (r *metadataResource) Update(ctx context.Context, req resource.UpdateReques
 			return
 		}
 	}
-	r.save(ctx, &resp.State, item, harness, &resp.Diagnostics)
+	if len(files) > 0 {
+		// Metadata may already have changed successfully. Preserve that readback
+		// but do not record a content takeover until publication succeeds.
+		r.save(ctx, &resp.State, item, harness, prior.contentFields, &resp.Diagnostics)
+		if !item.contentMatchesState(ctx, prior.itemFields, &resp.Diagnostics) {
+			catalogError(&resp.Diagnostics, "Publish", r.kind, id.scope, errors.New("Hub content changed during the metadata update; refresh and plan again"))
+			return
+		}
+		if !item.publishedManifest(files) {
+			published, err := api.publish(ctx, id, item, files, model.contentFields)
+			if err != nil {
+				catalogError(&resp.Diagnostics, "Publish", r.kind, id.scope, err)
+				return
+			}
+			item = published
+		}
+	}
+	model.NeedsRecovery = types.BoolValue(false)
+	r.save(ctx, &resp.State, item, harness, model.contentFields, &resp.Diagnostics)
 }
 
 func checkWriteResult(item catalogItem, expected metadataFields, generatedSlug bool) error {
@@ -381,7 +455,8 @@ func checkWriteResult(item catalogItem, expected metadataFields, generatedSlug b
 
 func (r *metadataResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	model, _ := r.load(ctx, req.State.Get, &resp.Diagnostics)
-	id, ok := r.checkedID(ctx, model, true, &resp.Diagnostics)
+	checkContentRecovery(model.NeedsRecovery, &resp.Diagnostics)
+	id, ok := r.checkedID(ctx, model.itemFields, true, &resp.Diagnostics)
 	if !ok {
 		return
 	}
@@ -413,5 +488,5 @@ func (r *metadataResource) ImportState(ctx context.Context, req resource.ImportS
 		catalogError(&resp.Diagnostics, "Import", r.kind, id.scope, err)
 		return
 	}
-	r.save(ctx, &resp.State, item, types.StringValue(item.Harness), &resp.Diagnostics)
+	r.save(ctx, &resp.State, item, types.StringValue(item.Harness), contentFields{ContentFiles: types.MapNull(types.StringType)}, &resp.Diagnostics)
 }
