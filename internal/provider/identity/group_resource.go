@@ -20,13 +20,14 @@ import (
 type groupResource struct{ lifecycle }
 
 type groupState struct {
-	ID          types.String `tfsdk:"id"`
-	ActorID     types.String `tfsdk:"managing_user_id"`
-	Name        types.String `tfsdk:"name"`
-	Slug        types.String `tfsdk:"slug"`
-	Description types.String `tfsdk:"description"`
-	ParentID    types.String `tfsdk:"parent_id"`
-	OwnerID     types.String `tfsdk:"owner_id"`
+	ID                  types.String `tfsdk:"id"`
+	ActorID             types.String `tfsdk:"managing_user_id"`
+	EndpointFingerprint types.String `tfsdk:"endpoint_fingerprint"`
+	Name                types.String `tfsdk:"name"`
+	Slug                types.String `tfsdk:"slug"`
+	Description         types.String `tfsdk:"description"`
+	ParentID            types.String `tfsdk:"parent_id"`
+	OwnerID             types.String `tfsdk:"owner_id"`
 }
 
 type groupPatch struct {
@@ -45,9 +46,10 @@ func (*groupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 	resp.Schema = schema.Schema{
 		Description: "Manages an explicit Hub group. Import by group UUID. Use a single writer; the Hub does not provide conditional mutations and cascades deletion to memberships and bindings.",
 		Attributes: map[string]schema.Attribute{
-			"id":               resourceOutput("Hub group UUID."),
-			"managing_user_id": resourceOutput("Authenticated Hub user that created or imported this resource."),
-			"name":             schema.StringAttribute{Required: true},
+			"id":                         resourceOutput("Hub group UUID."),
+			"managing_user_id":           resourceOutput("Authenticated Hub user that created or imported this resource."),
+			endpointFingerprintAttribute: endpointFingerprintOutput(),
+			"name":                       schema.StringAttribute{Required: true},
 			"slug": schema.StringAttribute{Optional: true, Computed: true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplaceIfConfigured()}},
 			"description": schema.StringAttribute{Optional: true, Computed: true, Description: "The Hub cannot clear a nonempty description."},
@@ -87,7 +89,7 @@ func (r *groupResource) create(ctx context.Context, plan *groupState) error {
 	if expectedSlug == "" || uuidPattern.MatchString(strings.ToLower(expectedSlug)) || systemGroupSlug(expectedSlug) {
 		return errors.New("specify a nonempty, non-UUID slug that does not use a server-managed slug")
 	}
-	me, err := r.hubUser(ctx, "")
+	me, err := r.createActor(ctx, plan.EndpointFingerprint)
 	if err != nil {
 		return err
 	}
@@ -108,6 +110,7 @@ func (r *groupResource) create(ctx context.Context, plan *groupState) error {
 	}
 	plan.populate(group)
 	plan.ActorID = types.StringValue(me.ID)
+	plan.EndpointFingerprint = r.endpointFingerprint()
 	return nil
 }
 
@@ -129,7 +132,7 @@ func defaultGroupSlug(name string) string {
 }
 
 func (r *groupResource) existing(ctx context.Context, state groupState) (groupRecord, error) {
-	if err := r.verifyActor(ctx, state.ActorID.ValueString()); err != nil {
+	if err := r.verifyActor(ctx, state.ActorID, state.EndpointFingerprint); err != nil {
 		return groupRecord{}, err
 	}
 	group, err := r.getGroup(ctx, state.ID.ValueString(), nil)
@@ -175,6 +178,7 @@ func (r *groupResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	}
 	plan.populate(group)
 	plan.ActorID = state.ActorID
+	plan.EndpointFingerprint = state.EndpointFingerprint
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -244,7 +248,7 @@ func (r *groupResource) ImportState(ctx context.Context, req resource.ImportStat
 		resp.Diagnostics.AddError("Cannot import Scion group", err.Error())
 		return
 	}
-	state := groupState{ActorID: types.StringValue(me.ID)}
+	state := groupState{ActorID: types.StringValue(me.ID), EndpointFingerprint: r.endpointFingerprint()}
 	state.populate(group)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }

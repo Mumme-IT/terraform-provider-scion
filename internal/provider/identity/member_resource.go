@@ -19,17 +19,18 @@ import (
 type memberResource struct{ lifecycle }
 
 type memberState struct {
-	ID              types.String `tfsdk:"id"`
-	ActorID         types.String `tfsdk:"managing_user_id"`
-	GroupID         types.String `tfsdk:"group_id"`
-	GroupSlug       types.String `tfsdk:"group_slug"`
-	MemberType      types.String `tfsdk:"member_type"`
-	MemberID        types.String `tfsdk:"member_id"`
-	MemberProjectID types.String `tfsdk:"member_project_id"`
-	Role            types.String `tfsdk:"role"`
-	AddedAt         types.String `tfsdk:"added_at"`
-	AddedBy         types.String `tfsdk:"added_by"`
-	ExpiresAt       types.String `tfsdk:"expires_at"`
+	ID                  types.String `tfsdk:"id"`
+	ActorID             types.String `tfsdk:"managing_user_id"`
+	EndpointFingerprint types.String `tfsdk:"endpoint_fingerprint"`
+	GroupID             types.String `tfsdk:"group_id"`
+	GroupSlug           types.String `tfsdk:"group_slug"`
+	MemberType          types.String `tfsdk:"member_type"`
+	MemberID            types.String `tfsdk:"member_id"`
+	MemberProjectID     types.String `tfsdk:"member_project_id"`
+	Role                types.String `tfsdk:"role"`
+	AddedAt             types.String `tfsdk:"added_at"`
+	AddedBy             types.String `tfsdk:"added_by"`
+	ExpiresAt           types.String `tfsdk:"expires_at"`
 }
 
 // NewGroupMemberResource returns the resource for user and agent memberships of explicit Hub groups.
@@ -45,12 +46,13 @@ func (*memberResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 	resp.Schema = schema.Schema{
 		Description: "Manages a user or agent membership of an explicit Hub group. Use a single writer; the Hub does not provide conditional deletion. Import as groupUUID/user/userUUID or groupUUID/agent/projectUUID/agentUUID.",
 		Attributes: map[string]schema.Attribute{
-			"id":               resourceOutput("Scoped membership import ID."),
-			"managing_user_id": resourceOutput("Authenticated Hub user that created or imported this resource."),
-			"group_id":         schema.StringAttribute{Required: true, Validators: ids, PlanModifiers: replace},
-			"group_slug":       resourceOutput("Slug in the verified parent group record."),
-			"member_type":      schema.StringAttribute{Required: true, PlanModifiers: replace, Description: "user or agent."},
-			"member_id":        schema.StringAttribute{Required: true, Validators: ids, PlanModifiers: replace},
+			"id":                         resourceOutput("Scoped membership import ID."),
+			"managing_user_id":           resourceOutput("Authenticated Hub user that created or imported this resource."),
+			endpointFingerprintAttribute: endpointFingerprintOutput(),
+			"group_id":                   schema.StringAttribute{Required: true, Validators: ids, PlanModifiers: replace},
+			"group_slug":                 resourceOutput("Slug in the verified parent group record."),
+			"member_type":                schema.StringAttribute{Required: true, PlanModifiers: replace, Description: "user or agent."},
+			"member_id":                  schema.StringAttribute{Required: true, Validators: ids, PlanModifiers: replace},
 			"member_project_id": schema.StringAttribute{Optional: true, Validators: ids, PlanModifiers: replace,
 				Description: "Required for an agent; omit for a user."},
 			"role": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("member"),
@@ -142,7 +144,7 @@ func (r *memberResource) create(ctx context.Context, plan *memberState) error {
 	if !memberRole(role) {
 		return errors.New("role must be member, admin, or owner")
 	}
-	me, err := r.hubUser(ctx, "")
+	me, err := r.createActor(ctx, plan.EndpointFingerprint)
 	if err != nil {
 		return err
 	}
@@ -165,6 +167,7 @@ func (r *memberResource) create(ctx context.Context, plan *memberState) error {
 	}
 	plan.populate(record)
 	plan.ActorID, plan.GroupSlug = types.StringValue(me.ID), types.StringValue(group.Slug)
+	plan.EndpointFingerprint = r.endpointFingerprint()
 	return nil
 }
 
@@ -187,7 +190,7 @@ func (r *memberResource) getMember(ctx context.Context, state memberState) (memb
 }
 
 func (r *memberResource) existing(ctx context.Context, state memberState) (memberRecord, error) {
-	if err := r.verifyActor(ctx, state.ActorID.ValueString()); err != nil {
+	if err := r.verifyActor(ctx, state.ActorID, state.EndpointFingerprint); err != nil {
 		return memberRecord{}, err
 	}
 	if _, err := r.verifyMemberScope(ctx, state); err != nil {
@@ -271,5 +274,6 @@ func (r *memberResource) importMember(ctx context.Context, state *memberState) e
 	}
 	state.populate(record)
 	state.ActorID, state.GroupSlug = types.StringValue(me.ID), types.StringValue(group.Slug)
+	state.EndpointFingerprint = r.endpointFingerprint()
 	return nil
 }

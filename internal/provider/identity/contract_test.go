@@ -56,7 +56,11 @@ func (fixtureProvider) Configure(_ context.Context, _ provider.ConfigureRequest,
 		resp.Diagnostics.AddError("Fixture configuration failed", "Invalid fixture certificate.")
 		return
 	}
-	client, err := hub.NewWithRootCAs(os.Getenv("SCION_I01_ENDPOINT"), "fixture-bearer", roots)
+	token := os.Getenv("SCION_I01_FIXTURE_TOKEN")
+	if token == "" {
+		token = "fixture-bearer"
+	}
+	client, err := hub.NewWithRootCAs(os.Getenv("SCION_I01_ENDPOINT"), token, roots)
 	if err != nil {
 		resp.Diagnostics.AddError("Fixture configuration failed", err.Error())
 		return
@@ -302,6 +306,106 @@ resource "scion_group_member" "one" {
 	}
 }
 
+func TestTerraformResourcesRejectChangedEndpoint(t *testing.T) {
+	var repointedCalls, rotatedCalls atomic.Int32
+	write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if strings.HasPrefix(path, "/repointed/") {
+			repointedCalls.Add(1)
+			path = strings.TrimPrefix(path, "/repointed")
+		} else if r.Header.Get("Authorization") == "Bearer fixture-rotated" {
+			rotatedCalls.Add(1)
+		}
+		switch r.Method + " " + path {
+		case "GET /api/v1/auth/me":
+			fmt.Fprintf(w, `{"id":%q,"principalKind":"user","credentialKind":"interactive","credentialScope":"hub"}`, callerID)
+		case "GET /api/v1/users/" + otherID:
+			fmt.Fprintf(w, `{"id":%q,"email":"other@example.org","status":"active","displayName":"Previous","_capabilities":{"actions":["read"]}}`, otherID)
+		case "GET /api/v1/groups/" + tokenID:
+			fmt.Fprintf(w, `{"id":%q,"name":"Previous","slug":"member-group","groupType":"explicit","_capabilities":{"actions":["read"]}}`, tokenID)
+		case "GET /api/v1/groups/" + tokenID + "/members/user/" + otherID:
+			fmt.Fprintf(w, `{"groupId":%q,"memberId":%q,"memberType":"user","role":"member","addedAt":"2026-01-02T03:04:05Z","addedBy":%q}`, tokenID, otherID, callerID)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	config := func(alias, name string) {
+		write(fmt.Sprintf(`
+provider "scion" {
+  alias = %[1]q
+}
+resource "scion_user" "one" {
+  provider     = scion.%[1]s
+  email        = "other@example.org"
+  display_name = %[2]q
+}
+resource "scion_group" "one" {
+  provider = scion.%[1]s
+  name     = %[2]q
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+resource "scion_group_member" "one" {
+  provider    = scion.%[1]s
+  group_id    = %[3]q
+  member_type = "user"
+  member_id   = %[4]q
+}
+`, alias, name, tokenID, otherID))
+	}
+	mustRun := func(args ...string) {
+		t.Helper()
+		if out, err := run(args...); err != nil {
+			t.Fatalf("terraform %s failed: %v\n%s", args[0], err, out)
+		}
+	}
+	config("original", "Previous")
+	mustRun("import", "-no-color", "scion_user.one", otherID)
+	mustRun("import", "-no-color", "scion_group.one", tokenID)
+	mustRun("import", "-no-color", "scion_group_member.one", tokenID+"/user/"+otherID)
+
+	t.Setenv("SCION_I01_FIXTURE_TOKEN", "fixture-rotated")
+	t.Setenv("SCION_I01_FIXTURE_BASE", "/api/v1/")
+	config("renamed", "Previous")
+	mustRun("plan", "-no-color", "-detailed-exitcode")
+	if rotatedCalls.Load() == 0 {
+		t.Fatal("expected the refreshed state to accept the rotated token")
+	}
+
+	config("renamed", "Updated")
+	mustRun("plan", "-no-color", "-out=update.tfplan")
+	t.Setenv("SCION_I01_FIXTURE_BASE", "/repointed")
+	mustReject := func(args ...string) {
+		t.Helper()
+		out, err := run(args...)
+		if err == nil || !strings.Contains(out, "different Hub API base") || repointedCalls.Load() != 0 {
+			t.Fatalf("terraform %v did not reject the changed base before HTTP: %v (%d requests)\n%s",
+				args, err, repointedCalls.Load(), out)
+		}
+	}
+	mustReject("plan", "-no-color")
+	mustReject("plan", "-no-color", "-refresh=false", "-replace=scion_group.one")
+	mustReject("apply", "-no-color", "update.tfplan")
+
+	t.Setenv("SCION_I01_FIXTURE_BASE", "")
+	mustRun("plan", "-no-color", "-destroy", "-out=destroy.tfplan")
+	t.Setenv("SCION_I01_FIXTURE_BASE", "/repointed")
+	mustReject("apply", "-no-color", "destroy.tfplan")
+
+	t.Setenv("SCION_I01_FIXTURE_BASE", "")
+	mustRun("plan", "-no-color", "-refresh=false", "-replace=scion_group.one", "-out=replace.tfplan")
+	t.Setenv("SCION_I01_FIXTURE_BASE", "/repointed")
+	mustReject("apply", "-no-color", "replace.tfplan")
+
+	state, err := run("state", "list")
+	if err != nil || !strings.Contains(state, "scion_group.one") ||
+		!strings.Contains(state, "scion_group_member.one") || !strings.Contains(state, "scion_user.one") {
+		t.Fatalf("expected all resources to remain in state: %v\n%s", err, state)
+	}
+}
+
 func TestTerraformGroupsKeepNamesSeparateAndRefuseSlugFallback(t *testing.T) {
 	write, run := terraformFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		group := func(id, slug string) string {
@@ -460,7 +564,7 @@ func terraformFixture(t *testing.T, handler http.HandlerFunc) (writeConfig func(
   dev_overrides { "local/scion" = %q }
 }`, binDir))
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer fixture-bearer" {
+		if authorization := r.Header.Get("Authorization"); authorization != "Bearer fixture-bearer" && authorization != "Bearer fixture-rotated" {
 			t.Error("missing fixture Bearer credential")
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -485,7 +589,7 @@ func terraformFixture(t *testing.T, handler http.HandlerFunc) (writeConfig func(
 				"TF_CLI_CONFIG_FILE="+filepath.Join(dir, "terraform.rc"),
 				"TF_DATA_DIR="+filepath.Join(dir, ".terraform"),
 				"TF_IN_AUTOMATION=1", "SCION_I01_TEST_PROVIDER=1",
-				"SCION_I01_ENDPOINT="+server.URL, "SCION_I01_CERT="+string(cert),
+				"SCION_I01_ENDPOINT="+server.URL+os.Getenv("SCION_I01_FIXTURE_BASE"), "SCION_I01_CERT="+string(cert),
 			)
 			out, err := cmd.CombinedOutput()
 			return string(out), err
