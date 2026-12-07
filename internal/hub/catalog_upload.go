@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,30 +16,9 @@ func (c *Client) PutCatalogStage(ctx context.Context, collection, objectID, uplo
 		return errors.New("invalid Hub catalog upload collection")
 	}
 	segments := append([]string{collection, objectID, "files"}, strings.Split(path, "/")...)
-	for _, segment := range segments {
-		if !validSegment(segment) || strings.ContainsRune(segment, '/') {
-			return errors.New("invalid Hub catalog upload path")
-		}
-	}
-	if uploadID == "" {
-		return errors.New("missing Hub catalog staging ID")
-	}
-	target := appendSegments(c.base, segments)
-	target.RawQuery = url.Values{"uploadId": {uploadID}}.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target.String(), bytes.NewReader(body))
-	if err != nil {
-		return errors.New("cannot construct Hub catalog staging request")
-	}
-	req.GetBody = nil
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return requestError(http.MethodPut, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	resp, err := c.PutFile(ctx, segments, url.Values{"uploadId": {uploadID}}, body)
+	if resp.StatusCode != 0 && resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("Hub rejected catalog staging (HTTP %d)", resp.StatusCode)
 	}
-	return nil
+	return err
 }
