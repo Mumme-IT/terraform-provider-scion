@@ -14,11 +14,13 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/preset"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/project"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/projectdirectory"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/projectsettings"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/quota"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/ruleproposal"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/schedule"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/scim"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/serviceaccount"
+	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/systemone"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/trigger"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/triggeraction"
 	"github.com/Mumme-IT/scion-terraform-provider/internal/provider/triggerobservations"
@@ -61,6 +63,9 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		project.NewImportChecklistDataSource,
 		project.NewProjectsDataSource,
 		projectdirectory.NewProjectSharedDirectoriesDataSource,
+		projectsettings.NewMessagePolicyDecisionsDataSource,
+		projectsettings.NewProjectMessagingPolicyDataSource,
+		projectsettings.NewProjectSettingsDataSource,
 		quota.NewEntitlementDataSource,
 		quota.NewLimitDataSource,
 		quota.NewMetricsSummaryDataSource,
@@ -78,6 +83,8 @@ func (*scionProvider) DataSources(context.Context) []func() datasource.DataSourc
 		scim.NewSCMProvidersDataSource,
 		scim.NewTokensDataSource,
 		serviceaccount.NewDataSource,
+		systemone.NewAdaptersDataSource,
+		systemone.NewInstanceProjectsDataSource,
 		triggerobservations.NewTriggerDataSource,
 		triggerobservations.NewTriggerDialectsDataSource,
 		triggerobservations.NewTriggerEventDataSource,
@@ -104,10 +111,15 @@ func (*scionProvider) Resources(context.Context) []func() resource.Resource {
 		githubproject.NewInstallationResource,
 		githubproject.NewPermissionsResource,
 		project.NewResource,
+		projectsettings.NewProjectMessagePolicyResource,
 		quota.NewEntitlementResource,
 		quota.NewLimitResource,
+		quota.NewPricingAliasResource,
+		quota.NewPricingOverrideResource,
 		schedule.NewResource,
 		serviceaccount.NewResource,
+		systemone.NewInstanceResource,
+		systemone.NewProjectBindingResource,
 		trigger.NewResource,
 		webhook.NewResource,
 	}
@@ -119,6 +131,9 @@ func (*scionProvider) Actions(context.Context) []func() action.Action {
 		githubapp.NewDiscoverInstallationsAction,
 		githubapp.NewSyncPermissionsAction,
 		githubproject.NewCheckAction,
+		projectsettings.NewProjectMessagePolicyTestAction,
+		projectsettings.NewProjectMessagingPolicySetAction,
+		projectsettings.NewProjectSettingsSetAction,
 		ruleproposal.NewApprove,
 		ruleproposal.NewReject,
 		ruleproposal.NewWithdraw,
@@ -128,6 +143,7 @@ func (*scionProvider) Actions(context.Context) []func() action.Action {
 		scim.NewConfigSetAction,
 		scim.NewTokenRevokeAction,
 		serviceaccount.NewVerifyAction,
+		systemone.NewProbeAction,
 		triggeraction.NewPause,
 		triggeraction.NewResume,
 		triggerobservations.NewTriggerRenderAction,
