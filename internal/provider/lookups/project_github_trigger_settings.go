@@ -78,7 +78,7 @@ func (d *projectGitHubTriggerSettingsDataSource) Read(ctx context.Context, req d
 		resp.Diagnostics.AddError("Invalid expected GitHub installation", "installation_id must be a positive integer.")
 		return
 	}
-	settings, err := readGitHubTriggerSettings(ctx, d.reader, id, repository, installationID)
+	settings, err := readGitHubTriggerSettings(ctx, d.client, id, repository, installationID)
 	if err != nil {
 		resp.Diagnostics.AddError("Scion project is not ready for GitHub triggers", fmt.Sprintf("Project %s: %v.", id, err))
 		return

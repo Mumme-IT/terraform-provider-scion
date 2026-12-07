@@ -22,18 +22,24 @@ gespeicherten Installationsstatus. Die Vorprüfung blockiert deshalb auch bei
 ein Befund über die gelesenen Voraussetzungen. Er bestätigt weder einen
 frischen Token-Mint noch die aktuelle Zustellung oder den Agent-Dispatch.
 
-Die Fixtures erlauben nur die benannten GET-Aufrufe und antworten mit
-`can.bind=false` und `can.discover=false`. Der Test arbeitet ohne App-Admin.
-Das ist ein lokaler Test des Provider-Vertrags, kein Berechtigungsnachweis
-gegen einen laufenden Hub. Der Hub kann bei `GET P` fehlende Projektgruppen
-aus älteren Datenbeständen selbst nachtragen, ohne Role Bindings zu vergeben.
+Die HTTPS-Fixtures erlauben nur die benannten GET-Aufrufe mit dem simulierten
+Projekt-Credential und antworten mit `can.bind=false` und `can.discover=false`.
+Der Test arbeitet ohne App-Admin. Im gepinnten Hub braucht ein projektgebundener
+Benutzer-Token auf dem Zielprojekt [`trigger:read`][dialect-auth] für den Dialekt
+und [`project:read`][source-auth] für die GitHub-Quellensicht. `project:read`
+allein reicht nicht. Die [Presetliste][preset-auth] braucht keinen zusätzlichen
+Scope. Das Projekt-Template verlangt Leserechte für dieses Template.
+
+Die Fixtures prüfen den Provider-Vertrag. Sie weisen keine Rechte auf einem
+laufenden Ziel-Hub nach. Der Hub kann bei `GET P` fehlende Projektgruppen aus
+älteren Datenbeständen selbst nachtragen, ohne Role Bindings zu vergeben.
 Für die Baseline sollen die Gruppen des vorbereiteten Projekts schon bestehen.
 
 ## Einbindung
 
-Der Provider reicht über `DataSourceData` einen `lookups.Reader` an die vier
-Konstruktoren weiter. `Get(ctx, path, out)` dekodiert die Antwort in `out`;
-der Hub-Client ergänzt die API-Basis und liefert bereinigte Fehler.
+Die vier Konstruktoren nehmen den `*hub.Client` des Providers über
+`DataSourceData` entgegen. Der Client ergänzt die API-Basis, dekodiert die
+Antwort und liefert bereinigte Fehler. Jede Datenquelle erwartet HTTP 200.
 
 `scion_project` nimmt die UUID als `id` oder die Hosted-Referenz als
 `project_ref` entgegen. Verweise auf das Projekt verwenden die kanonische
@@ -53,3 +59,6 @@ kann der Trigger als `project_id` referenzieren.
 [source]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_github_trigger_settings.go#L314-L434
 [cache]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/github_app_identity.go#L602-L666
 [routing]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/github_app_repo_routing.go#L140-L165
+[dialect-auth]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_triggers_test.go#L4097-L4168
+[source-auth]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_github_trigger_settings_test.go#L711-L770
+[preset-auth]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_trigger_presets_test.go#L303-L320

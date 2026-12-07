@@ -87,8 +87,8 @@ func (d *templateDataSource) Read(ctx context.Context, req datasource.ReadReques
 	}
 
 	var result templateResponse
-	if err := d.reader.Get(ctx, "/templates/"+id, &result); err != nil {
-		resp.Diagnostics.AddError("Cannot read Scion template", fmt.Sprintf("Template %s: %v. A 404 can also mean the template is not visible to this credential.", id, err))
+	if err := getHubJSON(ctx, d.client, []string{"templates", id}, nil, &result); err != nil {
+		resp.Diagnostics.AddError("Cannot read Scion template", fmt.Sprintf("Template %s: %s", id, lookupErrorDetail(err, "template")))
 		return
 	}
 	if err := result.validate(id, projectID); err != nil {

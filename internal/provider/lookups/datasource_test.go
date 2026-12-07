@@ -3,13 +3,17 @@ package lookups
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
-	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -26,46 +30,87 @@ const (
 	dialectsPath  = projectPath + "/triggers/dialects"
 	readinessPath = projectPath + "/trigger-sources/github"
 	presetsPath   = "/trigger-presets?source=github"
+	fixturePrefix = "/fixture"
+	projectToken  = "project-user-token"
 )
-
-// This double only serves the explicitly allowed project-credential reads.
-// Any mutation or additional lookup, including an App-admin lookup, fails.
-type fixtureReader struct {
-	t     *testing.T
-	reads []fixtureRead
-	next  int
-}
 
 type fixtureRead struct {
 	path, file string
-	err        error
+	status     int
+	code       string
+	retryAfter string
 	replace    [][2]string
 }
 
-func (r *fixtureReader) Get(_ context.Context, path string, out any) error {
-	r.t.Helper()
-	if r.next == len(r.reads) {
-		r.t.Fatalf("unexpected GET %s", path)
+func readFixture(t *testing.T, w http.ResponseWriter, read fixtureRead) {
+	t.Helper()
+	w.Header().Set("Content-Type", "application/json")
+	status := read.status
+	if status == 0 {
+		status = http.StatusOK
 	}
-	read := r.reads[r.next]
-	r.next++
-	if path != read.path {
-		r.t.Fatalf("GET %s, want %s", path, read.path)
-	}
-	if read.err != nil {
-		return read.err
+	if read.code != "" {
+		w.Header().Set("X-Request-ID", "fixture-read")
+		if read.retryAfter != "" {
+			w.Header().Set("Retry-After", read.retryAfter)
+		}
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": map[string]string{"code": read.code, "message": "fixture secret " + projectToken},
+		})
+		return
 	}
 	payload, err := os.ReadFile(filepath.Join("testdata", read.file))
 	if err != nil {
-		return err
+		t.Error(err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
 	}
 	for _, pair := range read.replace {
 		if !bytes.Contains(payload, []byte(pair[0])) {
-			r.t.Fatalf("fixture %s does not contain %s", read.file, pair[0])
+			t.Errorf("fixture %s does not contain %s", read.file, pair[0])
+			w.WriteHeader(http.StatusInternalServerError)
+			return
 		}
 		payload = bytes.Replace(payload, []byte(pair[0]), []byte(pair[1]), 1)
 	}
-	return json.Unmarshal(payload, out)
+	w.WriteHeader(status)
+	_, _ = w.Write(payload)
+}
+
+func newFixtureClient(t *testing.T, reads []fixtureRead) *hub.Client {
+	t.Helper()
+	var received atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		index := int(received.Add(1)) - 1
+		if index >= len(reads) {
+			t.Errorf("unexpected %s %s", req.Method, req.RequestURI)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		read := reads[index]
+		if want := fixturePrefix + "/api/v1" + read.path; req.Method != http.MethodGet ||
+			req.RequestURI != want || req.Header.Get("Authorization") != "Bearer "+projectToken ||
+			req.Body != http.NoBody {
+			t.Errorf("unexpected request: %s %s; want bodyless GET %s with project credential", req.Method, req.RequestURI, want)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		readFixture(t, w, read)
+	}))
+	t.Cleanup(func() {
+		server.Close()
+		if got := int(received.Load()); got != len(reads) {
+			t.Errorf("completed %d of %d expected reads", got, len(reads))
+		}
+	})
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	client, err := hub.NewWithRootCAs(server.URL+fixturePrefix+"/api/v1", projectToken, roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
 }
 
 func readDataSource(t *testing.T, dataSource datasource.DataSource, typeName string, config map[string]tftypes.Value, reads ...fixtureRead) datasource.ReadResponse {
@@ -85,9 +130,9 @@ func readDataSource(t *testing.T, dataSource datasource.DataSource, typeName str
 		}
 	}
 
-	reader := &fixtureReader{t: t, reads: reads}
+	client := newFixtureClient(t, reads)
 	var configured datasource.ConfigureResponse
-	dataSource.(datasource.DataSourceWithConfigure).Configure(ctx, datasource.ConfigureRequest{ProviderData: reader}, &configured)
+	dataSource.(datasource.DataSourceWithConfigure).Configure(ctx, datasource.ConfigureRequest{ProviderData: client}, &configured)
 	if configured.Diagnostics.HasError() {
 		t.Fatal(configured.Diagnostics)
 	}
@@ -99,9 +144,6 @@ func readDataSource(t *testing.T, dataSource datasource.DataSource, typeName str
 		State: tfsdk.State{Raw: tftypes.NewValue(objectType, nil), Schema: schemaResponse.Schema},
 	}
 	dataSource.Read(ctx, req, &resp)
-	if reader.next != len(reads) {
-		t.Fatalf("completed %d of %d expected reads: %v", reader.next, len(reads), resp.Diagnostics)
-	}
 	return resp
 }
 
@@ -139,7 +181,8 @@ func TestTemplateLookupRequiresPublishedTemplateInTargetScope(t *testing.T) {
 		name        string
 		project     string
 		file        string
-		getError    error
+		status      int
+		code        string
 		errorDetail string
 	}{
 		{name: "project scope", project: projectID, file: "template-project.json"},
@@ -147,7 +190,8 @@ func TestTemplateLookupRequiresPublishedTemplateInTargetScope(t *testing.T) {
 		{name: "foreign scope", project: otherProject, file: "template-project.json", errorDetail: "belongs to another project"},
 		{name: "missing target", file: "template-project.json", errorDetail: "project_id is required"},
 		{name: "pending upload", project: projectID, file: "template-pending.json", errorDetail: "pending"},
-		{name: "hidden or absent", project: projectID, getError: errors.New("HTTP 404 not_found"), errorDetail: "not visible"},
+		{name: "hidden or absent", project: projectID, status: http.StatusNotFound, code: "not_found", errorDetail: "not visible"},
+		{name: "unexpected success status", file: "template-global.json", status: http.StatusCreated, errorDetail: "HTTP 201; expected HTTP 200"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -156,7 +200,7 @@ func TestTemplateLookupRequiresPublishedTemplateInTargetScope(t *testing.T) {
 				config["project_id"] = stringValue(tt.project)
 			}
 			resp := readDataSource(t, NewTemplate(), "scion_template", config,
-				fixtureRead{path: "/templates/" + templateID, file: tt.file, err: tt.getError})
+				fixtureRead{path: "/templates/" + templateID, file: tt.file, status: tt.status, code: tt.code})
 			if tt.errorDetail != "" {
 				assertReadError(t, resp, tt.errorDetail)
 				return
@@ -196,7 +240,7 @@ func TestProjectGitHubReportsAssociationAndPermissionsIndependently(t *testing.T
 	}
 }
 
-func TestGitHubPreflightWithProjectReader(t *testing.T) {
+func TestGitHubPreflightWithProjectCredential(t *testing.T) {
 	tests := []struct {
 		name        string
 		reads       []fixtureRead
@@ -223,9 +267,23 @@ func TestGitHubPreflightWithProjectReader(t *testing.T) {
 			name: "general gate open but GitHub route unavailable",
 			reads: []fixtureRead{
 				{path: dialectsPath, file: "trigger-dialects.json"},
-				{path: presetsPath, err: errors.New("HTTP 404 not_found: route not found")},
+				{path: presetsPath, status: http.StatusNotFound, code: "not_found"},
 			},
-			errorDetail: "GitHub preset catalog",
+			errorDetail: "read GitHub preset catalog: Hub GET request failed: HTTP 404 (not_found); request ID fixture-read",
+		},
+		{
+			name: "credential lacks trigger read access",
+			reads: []fixtureRead{
+				{path: dialectsPath, status: http.StatusForbidden, code: "forbidden"},
+			},
+			errorDetail: "read project trigger dialects: Hub GET request failed: HTTP 403 (forbidden)",
+		},
+		{
+			name: "rate limited without a retry",
+			reads: []fixtureRead{
+				{path: dialectsPath, status: http.StatusTooManyRequests, code: "rate_limited", retryAfter: "23"},
+			},
+			errorDetail: "HTTP 429 (rate_limited); retry after 23s; request ID fixture-read",
 		},
 		{
 			name: "incompatible preset version",
@@ -365,13 +423,19 @@ func githubPreflightReads(projectReads ...fixtureRead) []fixtureRead {
 
 func assertReadError(t *testing.T, resp datasource.ReadResponse, detail string) {
 	t.Helper()
+	found := false
 	for _, item := range resp.Diagnostics.Errors() {
+		if strings.Contains(item.Detail(), projectToken) {
+			t.Fatal("read error exposed fixture token")
+		}
 		if strings.Contains(item.Detail(), detail) {
-			if !resp.State.Raw.IsNull() {
-				t.Fatal("failed read returned state")
-			}
-			return
+			found = true
 		}
 	}
-	t.Fatalf("expected error containing %q, got %v", detail, resp.Diagnostics)
+	if !found {
+		t.Fatalf("expected error containing %q, got %v", detail, resp.Diagnostics)
+	}
+	if !resp.State.Raw.IsNull() {
+		t.Fatal("failed read returned state")
+	}
 }

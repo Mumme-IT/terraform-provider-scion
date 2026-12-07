@@ -69,8 +69,8 @@ func (d *projectDataSource) Read(ctx context.Context, req datasource.ReadRequest
 	}
 
 	var result projectResponse
-	if err := d.reader.Get(ctx, "/projects/"+id, &result); err != nil {
-		resp.Diagnostics.AddError("Cannot read Scion project", fmt.Sprintf("Project %s: %v. A 404 can also mean the project is not visible to this credential.", id, err))
+	if err := getHubJSON(ctx, d.client, []string{"projects", id}, nil, &result); err != nil {
+		resp.Diagnostics.AddError("Cannot read Scion project", fmt.Sprintf("Project %s: %s", id, lookupErrorDetail(err, "project")))
 		return
 	}
 	if err := verifyID("project", id, result.ID); err != nil {

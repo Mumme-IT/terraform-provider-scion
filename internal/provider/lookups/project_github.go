@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -144,7 +145,7 @@ func (d *projectGitHubDataSource) Read(ctx context.Context, req datasource.ReadR
 		resp.Diagnostics.AddError("Invalid Scion project lookup", err.Error())
 		return
 	}
-	result, err := readProjectGitHub(ctx, d.reader, id)
+	result, err := readProjectGitHub(ctx, d.client, id)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot read Scion project GitHub association", err.Error())
 		return
@@ -208,9 +209,9 @@ func (r projectGitHubResponse) repository() string {
 	return r.Remote.Owner + "/" + r.Remote.Repo
 }
 
-func readProjectGitHub(ctx context.Context, reader Reader, projectID string) (projectGitHubResponse, error) {
+func readProjectGitHub(ctx context.Context, client *hub.Client, projectID string) (projectGitHubResponse, error) {
 	var result projectGitHubResponse
-	if err := reader.Get(ctx, "/projects/"+projectID+"/github", &result); err != nil {
+	if err := getHubJSON(ctx, client, []string{"projects", projectID, "github"}, nil, &result); err != nil {
 		return result, fmt.Errorf("read GitHub association for project %s: %w", projectID, err)
 	}
 	return result, verifyID("project", projectID, result.ProjectID)

@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 )
 
 const (
@@ -42,16 +45,15 @@ type githubTriggerSettingsResponse struct {
 	Warnings []string `json:"warnings"`
 }
 
-func readGitHubTriggerSettings(ctx context.Context, reader Reader, projectID, repository string, installationID int64) (githubTriggerSettingsResponse, error) {
+func readGitHubTriggerSettings(ctx context.Context, client *hub.Client, projectID, repository string, installationID int64) (githubTriggerSettingsResponse, error) {
 	var settings githubTriggerSettingsResponse
-	projectPath := "/projects/" + projectID
-	if err := checkTriggerDialect(ctx, reader, projectPath); err != nil {
+	if err := checkTriggerDialect(ctx, client, projectID); err != nil {
 		return settings, err
 	}
-	if err := checkGitHubPreset(ctx, reader); err != nil {
+	if err := checkGitHubPreset(ctx, client); err != nil {
 		return settings, err
 	}
-	project, err := readProjectGitHub(ctx, reader, projectID)
+	project, err := readProjectGitHub(ctx, client, projectID)
 	if err != nil {
 		return settings, err
 	}
@@ -61,7 +63,7 @@ func readGitHubTriggerSettings(ctx context.Context, reader Reader, projectID, re
 	if err := project.TriggersReadiness.check("project GitHub association"); err != nil {
 		return settings, err
 	}
-	if err := reader.Get(ctx, projectPath+"/trigger-sources/github", &settings); err != nil {
+	if err := getHubJSON(ctx, client, []string{"projects", projectID, "trigger-sources", "github"}, nil, &settings); err != nil {
 		return settings, fmt.Errorf("read project GitHub trigger source: %w", err)
 	}
 	if err := settings.Readiness.check("project GitHub trigger source"); err != nil {
@@ -70,9 +72,9 @@ func readGitHubTriggerSettings(ctx context.Context, reader Reader, projectID, re
 	return settings, settings.checkRouting(projectID)
 }
 
-func checkTriggerDialect(ctx context.Context, reader Reader, projectPath string) error {
+func checkTriggerDialect(ctx context.Context, client *hub.Client, projectID string) error {
 	var dialects []triggerDialect
-	if err := reader.Get(ctx, projectPath+"/triggers/dialects", &dialects); err != nil {
+	if err := getHubJSON(ctx, client, []string{"projects", projectID, "triggers", "dialects"}, nil, &dialects); err != nil {
 		return fmt.Errorf("read project trigger dialects: %w", err)
 	}
 	count := 0
@@ -91,9 +93,9 @@ func checkTriggerDialect(ctx context.Context, reader Reader, projectPath string)
 	return nil
 }
 
-func checkGitHubPreset(ctx context.Context, reader Reader) error {
+func checkGitHubPreset(ctx context.Context, client *hub.Client) error {
 	var presets []triggerPreset
-	if err := reader.Get(ctx, "/trigger-presets?source=github", &presets); err != nil {
+	if err := getHubJSON(ctx, client, []string{"trigger-presets"}, url.Values{"source": {"github"}}, &presets); err != nil {
 		return fmt.Errorf("read GitHub preset catalog: %w", err)
 	}
 	count := 0
