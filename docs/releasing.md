@@ -1,14 +1,18 @@
-# Provider veröffentlichen
+<a name="provider-veröffentlichen"></a>
 
-Der Provider verwendet dieselbe Versionsnummer wie das verifizierte Scion-Stable-Release. Für Scion `v0.4.0` ist das Provider-Tag `v0.4.0`; die Terraform Registry zeigt `0.4.0`. Das Profil unter [`.github/scion-release.json`](../.github/scion-release.json) bindet das Tag an den überprüften Scion-Commit. Prüfe bei jeder neuen Stable-Version zuerst den API-Vertrag und aktualisiere diese Datei zusammen mit dem Nachweis in [der Kompatibilitätsmatrix](compatibility.md). Der Workflow veröffentlicht kein ungeprüftes Upstream-Release automatisch.
+# Release the provider
 
-## Einmalige Einrichtung
+The provider uses the same version number as the verified stable Scion release. For Scion `v0.4.0`, the provider tag is `v0.4.0`, and the Terraform Registry displays `0.4.0`. [`.github/scion-release.json`](../.github/scion-release.json) binds the tag to the verified Scion commit. For each new stable version, verify the API contract first. Then update the file and record the evidence in the [compatibility matrix](compatibility.md). The workflow does not automatically publish a provider release for an unverified upstream release.
 
-1. Verwende das öffentliche Repository `Mumme-IT/terraform-provider-scion`. Die [Terraform Registry](https://developer.hashicorp.com/terraform/registry/providers/publishing#writing-a-provider) verlangt `terraform-provider-<name>` als Repository-Namen.
-2. Verwende einen eigenen RSA-GPG-Schlüssel für Provider-Releases. Hinterlege den ASCII-armierten **privaten** Schlüssel als [Actions-Secret](https://github.com/Mumme-IT/terraform-provider-scion/settings/secrets/actions) `GPG_PRIVATE_KEY`. Hinterlege die zugehörige Passphrase als `PASSPHRASE`, wenn der Schlüssel geschützt ist. GitHub Actions stellt `GITHUB_TOKEN` selbst bereit.
-3. Hinterlege den **öffentlichen** GPG-Schlüssel bei den [Signing Keys der Terraform Registry](https://registry.terraform.io/settings/gpg-keys) für `mumme-it`. Dafür ist ein GitHub-Konto mit der nötigen Berechtigung für die Organisation erforderlich.
+<a name="einmalige-einrichtung"></a>
 
-Mit der GitHub CLI lässt sich das Secret setzen, ohne den privaten Schlüssel in eine Datei zu schreiben. Setze `FINGERPRINT` auf den Fingerabdruck des Release-Schlüssels:
+## One-time setup
+
+1. Use the public repository `Mumme-IT/terraform-provider-scion`. The [Terraform Registry](https://developer.hashicorp.com/terraform/registry/providers/publishing#writing-a-provider) requires the repository name to follow the `terraform-provider-<name>` format.
+2. Use a dedicated RSA GPG key for provider releases. Store the ASCII-armored **private** key as the `GPG_PRIVATE_KEY` [Actions secret](https://github.com/Mumme-IT/terraform-provider-scion/settings/secrets/actions). If the key is protected, store its passphrase as `PASSPHRASE`. GitHub Actions supplies `GITHUB_TOKEN` automatically.
+3. Add the **public** GPG key to the [Terraform Registry signing keys](https://registry.terraform.io/settings/gpg-keys) for `mumme-it`. This requires a GitHub account with permission for the organization.
+
+The GitHub CLI can set the secret without writing the private key to a file. Set `FINGERPRINT` to the release key fingerprint:
 
 ```sh
 gpg --armor --export-secret-keys "$FINGERPRINT" |
@@ -16,11 +20,13 @@ gpg --armor --export-secret-keys "$FINGERPRINT" |
 gh secret set PASSPHRASE --repo Mumme-IT/terraform-provider-scion
 ```
 
-Der zweite Befehl fragt die Passphrase interaktiv ab. Überspringe ihn, wenn der Schlüssel keine Passphrase hat. Exportiere für die Registry ausschließlich den Public Key mit `gpg --armor --export "$FINGERPRINT"`.
+The second command prompts for the passphrase. Skip it if the key has no passphrase. For the Registry, export only the public key with `gpg --armor --export "$FINGERPRINT"`.
 
-## Testrelease erstellen
+<a name="testrelease-erstellen"></a>
 
-Erstelle ein Test-Tag auf einem Commit von `main`. Verwende den vollständigen SHA des **Provider-Commits**, nicht den SHA von Scion:
+## Create a test release
+
+Create a test tag on a commit from `main`. Use the full **provider commit** SHA, not the Scion commit SHA:
 
 ```sh
 git fetch origin main
@@ -30,18 +36,18 @@ git tag -a "$test_tag" "$commit" -m "Terraform Provider test release $test_tag"
 git push origin "refs/tags/$test_tag"
 ```
 
-Der [Release-Workflow](../.github/workflows/release.yml) vergleicht die Basisversion mit Scions veröffentlichtem Stable-Release und dem verifizierten Scion-Commit. Er führt die lokalen Provider-Tests mit Terraform 1.11.4 und 1.14.9 aus. Nach erfolgreichen Tests baut GoReleaser die ZIP-Dateien für Linux, macOS und Windows, signiert die SHA-256-Prüfsummen und veröffentlicht die Assets mit dem Protokoll-6-Manifest auf GitHub.
+The [release workflow](../.github/workflows/release.yml) checks the base version against Scion's published stable release and verified commit. It runs the local provider tests with Terraform 1.11.4 and 1.14.9. After the tests pass, GoReleaser builds ZIP files for Linux, macOS, and Windows. It signs the SHA-256 checksums and publishes the assets with the protocol 6 manifest on GitHub.
 
-GitHub markiert das Testrelease als **Pre-release** und zeigt es nicht als „Latest“ an. Die [Terraform Registry unterstützt Prereleases](https://developer.hashicorp.com/terraform/registry/providers/publishing#creating-a-github-release). Terraform wählt das Testrelease nur mit der genauen Versionsbindung `version = "= 0.4.0-<provider-commit-hash>"` aus. Ersetze den Platzhalter durch den vollständigen SHA.
+GitHub marks the test release as a **pre-release** and does not display it as the latest release. The [Terraform Registry supports prereleases](https://developer.hashicorp.com/terraform/registry/providers/publishing#creating-a-github-release). Select the test release with the exact version constraint `version = "= 0.4.0-<provider-commit-hash>"`. Replace the placeholder with the full SHA.
 
-Sobald ein GitHub-Release verfügbar ist, wähle einmal [Publish Provider](https://registry.terraform.io/publish/provider) und das Repository `Mumme-IT/terraform-provider-scion`. Die Registry richtet den Release-Webhook ein und übernimmt spätere Releases darüber. Die Veröffentlichung benötigt keinen separaten Registry-Token in GitHub Actions.
+Once a GitHub release is available, select [Publish Provider](https://registry.terraform.io/publish/provider) and choose `Mumme-IT/terraform-provider-scion`. This is a one-time step. The Registry sets up a release webhook and imports later releases through it. Publishing does not need a separate Registry token in GitHub Actions.
 
-Wenn das Testrelease noch nicht in der [Registry-API](https://registry.terraform.io/v1/providers/mumme-it/scion/versions) erscheint, verwende das passende GitHub-ZIP über einen [lokalen Terraform-Mirror](https://developer.hashicorp.com/terraform/cli/config/config-file#filesystem_mirror). Prüfe ZIP-Prüfsumme und GPG-Signatur mit dem erwarteten Signaturschlüssel. Lege das ZIP mit unverändertem Dateinamen unter `<mirror>/registry.terraform.io/mumme-it/scion/` ab. Verwende für ein separates Testprojekt eine eigene Terraform-CLI-Konfiguration:
+If the test release is not yet listed by the [Registry API](https://registry.terraform.io/v1/providers/mumme-it/scion/versions), use the matching GitHub ZIP through a [local Terraform mirror](https://developer.hashicorp.com/terraform/cli/config/config-file#filesystem_mirror). Verify the ZIP checksum and verify the GPG signature with the expected signing key. Keep the original ZIP filename and place it under `<mirror>/registry.terraform.io/mumme-it/scion/`. Use a separate Terraform CLI configuration for the test project:
 
 ```hcl
 provider_installation {
   filesystem_mirror {
-    path    = "/absoluter/pfad/zum/mirror"
+    path    = "/absolute/path/to/mirror"
     include = ["registry.terraform.io/mumme-it/scion"]
   }
   direct {
@@ -50,18 +56,20 @@ provider_installation {
 }
 ```
 
-Wähle die Datei über `TF_CLI_CONFIG_FILE` und führe `terraform init` aus. Behalte die genaue Testversion in `required_providers` bei.
+Select the file with `TF_CLI_CONFIG_FILE` and run `terraform init`. Keep the exact test version in `required_providers`.
 
-## Getesteten Commit stabil veröffentlichen
+<a name="getesteten-commit-stabil-veröffentlichen"></a>
 
-Setze nach der Abnahme ein separates Stable-Tag auf **denselben** Commit wie das veröffentlichte Testrelease. Verwende den SHA des getesteten Releases, auch wenn `main` inzwischen weiter ist:
+## Publish the tested commit as stable
+
+After acceptance, create a separate stable tag on the **same** commit as the published test release. Use the tested release's SHA even if `main` has moved on:
 
 ```sh
-test_tag='v0.4.0-<getesteter-provider-commit>'
+test_tag='v0.4.0-<tested-provider-commit>'
 git fetch origin --tags
 commit=$(git rev-parse "refs/tags/${test_tag}^{commit}")
 git tag -a v0.4.0 "$commit" -m "Terraform Provider for Scion v0.4.0"
 git push origin refs/tags/v0.4.0
 ```
 
-Die CI blockiert Stable, wenn das zugehörige Test-Tag fehlt, auf einen anderen Commit zeigt oder kein veröffentlichtes GitHub-Pre-release hat. Der Push des Stable-Tags ist die ausdrückliche Freigabe. Die CI baut neue Artefakte mit Versionsnummer `0.4.0` aus demselben Quellstand. Ändere das Testrelease oder seine Dateien nicht nachträglich. Prüfe, dass `0.4.0` in der Registry erscheint und `terraform init` mit genau dieser Version funktioniert.
+CI blocks the stable release if the matching test tag is missing, points to another commit, or has no published GitHub prerelease. Pushing the stable tag explicitly approves the release. CI builds new artifacts for version `0.4.0` from the same source commit. Do not modify the test release or its files afterward. Check that `0.4.0` appears in the Registry and that `terraform init` works with that exact version.

@@ -1,86 +1,83 @@
-# P01: Projekte und Transfermetadaten
+<a name="p01-projekte-und-transfermetadaten"></a>
 
-`scion_project` legt ein Hub-Projekt mit `POST /api/v1/projects` an. Die Ressource
-verwaltet Projektname, optional den Slug, optional den ganzen Satz
-benutzerdefinierter Labels und optional die Projekt-Template-Markierung. Labels
-stehen im Terraform-State und dürfen keine Geheimnisse enthalten. Wenn ein
-optionales Feld nicht konfiguriert ist, dient es nur der Beobachtung. Die
-Ressource ändert keine Eigentümer, Broker-Zuordnungen, Projekt-Einstellungen oder
-registrierten Verzeichnisse. `git_remote` zeigt den normalisierten Remote eines
-vorhandenen Projekts. Die erste Version legt nur Projekte ohne Git-Remote an.
+# P01: Projects and transfer metadata
 
-`terraform import scion_project.example PROJEKT_UUID` übernimmt ein vorhandenes
-Projekt. Das Terraform-Kommando sendet keine Mutation und benötigt weder einen
-Broker noch die Transferfreigabe. `/projects/register` verknüpft bestehende
-Checkouts und Broker; `/projects/import` liest ein Bundle und kann mehrere neue
-Objekte erzeugen. Beide Abläufe bleiben beim Betreiber, ebenso Klonen und das
-Übertragen von Dateien und Bundles.
+`scion_project` creates a Hub project with `POST /api/v1/projects`. It manages
+the name and, when configured, the slug, full custom label set, and project
+template flag. Labels are stored in Terraform state and must not contain
+secrets. Unconfigured optional fields are observed only. The resource does
+not change owners, broker assignments, project settings, or registered
+directories. `git_remote` shows the normalized remote of an existing
+project. The first version only creates projects without a Git remote.
 
-Anlage und Import speichern den Fingerabdruck der normalisierten Hub-API-Basis.
-Bei einer anderen Basis bricht die Ressource vor ihrem ersten HTTP-Aufruf ab.
-Das gilt auch, wenn der andere Hub dieselbe Projekt-UUID kennt. State aus einem
-früheren Entwicklungsstand ohne diese Bindung muss nach unabhängiger Prüfung
-des Hubs und der UUID neu importiert werden.
+`terraform import scion_project.example PROJECT_UUID` imports an existing
+project without mutating it or requiring a broker or transfer approval.
+`/projects/register` links existing checkouts and brokers. `/projects/import`
+reads a bundle and can create several objects. The operator owns both
+workflows, as well as cloning and file or bundle transfer.
 
-`GET /api/v1/auth/me` bestätigt den Verwaltungsprincipal. Der Provider speichert
-nur den Fingerabdruck von Principal-Typ und Benutzer-UUID. Ein erneuertes Token
-desselben Benutzers bleibt zulässig, sofern seine Projektgrenze passt. Der
-geprüfte Scion-Stand lässt die Abfrage für Hub- und projektgebundene User Access
-Tokens unabhängig von ihren Berechtigungsselektoren zu. CI benötigt dafür keine
-zusätzlichen Rechte. Die Projektoperationen prüft der Hub weiterhin einzeln.
+Create and import store a fingerprint of the normalized Hub API base URL.
+A different URL stops the resource before its first HTTP request, even
+when the other Hub contains the same project UUID. For old unbound state,
+independently verify the Hub and UUID before reimporting.
 
-Wenn das Profil `403` oder `404` liefert oder keinen unterstützten Principal
-ausweist, kann der Provider zunächst nur die API-Basis binden. Bis zur ersten
-positiven Bestätigung kann er einen Principal-Wechsel an derselben Basis nicht
-erkennen. Nach bestätigter Principal-Bindung blockieren ein anderer Principal
-und ein nicht bestätigbares Profil alle Projektanfragen. Die API-Basis-Bindung
-erkennt keinen Austausch des Hub-Backends hinter derselben Basis.
+`GET /api/v1/auth/me` identifies the managing principal. The provider stores
+only a fingerprint of the principal type and user UUID. A renewed token for
+the same user is valid if its project scope matches. The pinned Scion commit
+admits Hub- and project-bound user access tokens on this route regardless
+of their permission selectors. CI needs no additional permissions for this
+check. The Hub still authorizes each project operation separately.
 
-`is_template` markiert ein Projekt als Quelle für Projektklone. Es erzeugt kein
-Agent-Template. Der separate POST benötigt sowohl `project.update` als auch
-`project.clone` mit Benutzeridentität und kann das Markieren verweigern, wenn
-Agenten existieren. Labels in den Namensräumen `scion.io/` und `scion.dev/` sind
-nicht konfigurierbar. Bei einem Label-PATCH reicht der Provider vorhandene
-reservierte Labels unverändert mit, weil der Hub die gesamte Map ersetzt. Die
-Hub-Baseline bietet für Projekt-PATCH, Markierung und Delete keinen
-Revisionsvergleich. Änderungen durch mehrere Schreiber müssen koordiniert werden.
+If the profile returns `403` or `404`, or identifies no supported principal,
+the provider initially binds only the API base URL. Until positive identity
+verification, it cannot detect a change of principal at the same URL. After
+verification, a different principal or unverifiable profile blocks all
+project requests. The URL binding cannot detect a different Hub backend
+behind the same URL.
 
-Wenn das Projekt angelegt wurde, aber eine spätere Prüfung oder Markierung
-scheitert, meldet Terraform die UUID und speichert `creation_incomplete`.
-Terraform kann die Instanz als fehlerhaft markieren. Der Provider blockiert ihre
-automatische Ersetzung. Prüfen Sie die UUID auf dem Hub, entfernen Sie bei Bedarf
-nur den Terraform-State-Eintrag, und importieren Sie dieselbe UUID erneut.
+`is_template` marks a project as a source for project clones. It does not
+create an agent template. The separate POST requires `project.update`,
+`project.clone`, and a user identity. The Hub can reject marking when
+agents exist. Labels under `scion.io/` and `scion.dev/` are not configurable.
+The provider echoes existing reserved labels in a label PATCH because the
+Hub replaces the entire map. The baseline offers no revision comparison for
+project PATCH, template marking, or delete. Coordinate changes across writers.
 
-Destroy sendet einen Projekt-DELETE ohne `force`. `204` bestätigt die
-Hub-Kaskade ohne gemeldeten Speicherrest. `200` mit `storageKept` bestätigt die
-Kaskade und meldet übrig gebliebenen Speicher als Warnung. Der Provider räumt
-diesen Speicher nicht selbst auf. Bei einer mehrdeutigen Antwort erfolgt ein
-lesender Abgleich; `deletion_unconfirmed` blockiert weitere Mutationen. Der
-Betreiber prüft Projekt und Speicher und importiert das Projekt nur erneut, wenn
-es nachweislich noch vorhanden ist. Die gemeinsame Client-API unterscheidet die
-beiden 404-Signaturen des Projekt-GET nicht. Der Provider behält deshalb den
-State bei 404, auch wenn das Projekt außerhalb von Terraform entfernt wurde.
+If creation succeeds but verification or marking later fails, Terraform
+reports the UUID and stores `creation_incomplete`. Terraform may mark the
+instance as tainted. The provider blocks automatic replacement. Verify the
+UUID in the Hub. If necessary, remove only the Terraform state entry and
+reimport the same UUID.
 
-`scion_projects` zeigt die sichtbaren Projekte der gewählten Template-Kategorie
-und folgt den Hub-Cursorn. Die Datenquelle bestätigt keine Abwesenheit auf dem
-Hub. `scion_project_export_inventory` und `scion_project_import_checklist`
-liefern ausgewählte Metadaten unter `project.template_bundles`. Sie laden keine
-Dateien herunter und speichern keine Secret-Werte. Export-Inventar benötigt
-`project.update`, Benutzeridentität und die Token-Grenze `project.export`.
-Die Import-Checkliste benötigt `project.read`. Die einzelne
-`scion_project`-Datenquelle gehört zu T02.
+Destroy sends a project DELETE without `force`. `204` confirms the Hub
+cascade without reported retained storage. `200` with `storageKept`
+confirms the cascade and reports retained storage as a warning. The provider
+does not clean up that storage. An ambiguous response triggers a read-only
+check, and `deletion_unconfirmed` blocks further mutations. The operator
+checks the project and storage and reimports only a confirmed existing
+project. The shared client does not distinguish the two project GET `404`
+responses. The provider therefore retains state on `404`, even after
+external deletion.
 
-P02, P03 und F05 können `scion_project.example.id` für die jeweilige
-Projekt-UUID verwenden. Mitgliedschaft und Eigentum, Settings und
-Messaging-Richtlinien sowie Shared-Directory-Registrierungen haben eigene
-Verträge und Schreibpfade. Der Projekt-DELETE kann diese Daten auf dem Hub
-kaskadieren; Terraform-Abhängigkeiten sollten die UUID direkt referenzieren.
+`scion_projects` lists visible projects in the selected template category
+and follows Hub cursors. It does not confirm absence on the Hub.
+`scion_project_export_inventory` and `scion_project_import_checklist` read
+selected metadata under `project.template_bundles`; they do not download
+files or store secret values. Export inventory requires `project.update`,
+a user identity, and the token boundary `project.export`. The import
+checklist requires `project.read`. The individual `scion_project` data
+source is part of T02.
 
-Der Vertrag ist anhand des Scion-Commits
-`8333e761f381d4baa0ea8019712aa76ec97ea03d` geprüft. Relevante Stellen sind
+P02, P03, and F05 can use `scion_project.example.id` as the project UUID.
+Membership and ownership, settings and messaging policies, and shared
+directory registrations have separate contracts and write paths. Project
+DELETE can cascade to these objects. Terraform dependencies should
+reference the project UUID directly.
+
+The contract was verified against Scion commit
+`8333e761f381d4baa0ea8019712aa76ec97ea03d`. Relevant sources are
 `pkg/hub/handlers_projects_core.go`, `project_template_handlers.go`,
-`project_delete_storage_kept.go`, `project_export_handlers.go` und
-`project_import_handlers.go`. `handlers_auth.go` und
-`identity_governance_token_test.go` belegen den Profilvertrag. Die lokalen
-Terraform-Vertragstests verwenden TLS-Fixture-Server und keinen laufenden
-Scion-Hub.
+`project_delete_storage_kept.go`, `project_export_handlers.go`, and
+`project_import_handlers.go`. `handlers_auth.go` and
+`identity_governance_token_test.go` establish the profile contract. Local
+Terraform contract tests use TLS fixture servers rather than a live Scion Hub.

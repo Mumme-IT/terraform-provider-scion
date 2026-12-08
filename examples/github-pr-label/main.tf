@@ -11,42 +11,42 @@ terraform {
 provider "scion" {}
 
 variable "project_id" {
-  description = "UUID des vorhandenen Scion-Projekts."
+  description = "UUID of the existing Scion project."
   type        = string
   nullable    = false
 }
 
 variable "template_id" {
-  description = "UUID des vorhandenen globalen oder projektgebundenen Agent-Templates."
+  description = "UUID of the existing global or project-scoped agent template."
   type        = string
   nullable    = false
 }
 
 variable "repository" {
-  description = "Erwartetes GitHub-Repository im Format owner/repo."
+  description = "Expected GitHub repository in owner/repo format."
   type        = string
   nullable    = false
 }
 
 variable "installation_id" {
-  description = "Numerische ID der erwarteten GitHub-App-Installation."
+  description = "Numeric ID of the expected GitHub App installation."
   type        = number
   nullable    = false
 
   validation {
     condition     = var.installation_id > 0 && var.installation_id <= 9223372036854775807 && floor(var.installation_id) == var.installation_id
-    error_message = "installation_id muss eine ganze Zahl zwischen 1 und 9223372036854775807 sein."
+    error_message = "installation_id must be an integer from 1 to 9223372036854775807."
   }
 }
 
 variable "sender_id" {
-  description = "Numerische GitHub-Benutzer-ID des einzigen zugelassenen Senders, als Dezimalstring."
+  description = "Numeric GitHub user ID of the only permitted sender, as a decimal string."
   type        = string
   nullable    = false
 
   validation {
     condition     = can(regex("^[1-9][0-9]*$", var.sender_id))
-    error_message = "sender_id muss eine positive dezimale GitHub-Benutzer-ID sein."
+    error_message = "sender_id must be a positive decimal GitHub user ID."
   }
 }
 
@@ -93,7 +93,7 @@ resource "scion_trigger" "review" {
   actions = [{
     type         = "dispatch_agent"
     template     = data.scion_template.review.id
-    task         = "Prüfe den Pull Request. Lies Repository und PR-Nummer aus der Datei unter SCION_TRIGGER_EVENT_FILE."
+    task         = "Review the pull request. Read the repository and PR number from the file at SCION_TRIGGER_EVENT_FILE."
     github_token = "installation"
   }]
 }

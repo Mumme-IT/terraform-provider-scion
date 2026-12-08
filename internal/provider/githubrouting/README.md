@@ -1,87 +1,92 @@
-# G05: GitHub-Routing und Projektquellen
+<a name="g05-github-routing-und-projektquellen"></a>
 
-| Terraform-Typ | Konstruktor |
-|---|---|
-| Ressource `scion_github_repo_routing` | `NewRepoRoutingResource` |
-| Datenquelle `scion_github_repo_routings` | `NewRepoRoutingsDataSource` |
-| Datenquelle `scion_project_github_trigger_source_settings` | `NewProjectTriggerSourceSettingsDataSource` |
-| Datenquelle `scion_project_github_options` | `NewProjectOptionsDataSource` |
+# G05: GitHub routing and project sources
+
+| Terraform type | Constructor |
+| --- | --- |
+| Resource `scion_github_repo_routing` | `NewRepoRoutingResource` |
+| Data source `scion_github_repo_routings` | `NewRepoRoutingsDataSource` |
+| Data source `scion_project_github_trigger_source_settings` | `NewProjectTriggerSourceSettingsDataSource` |
+| Data source `scion_project_github_options` | `NewProjectOptionsDataSource` |
 | Action `scion_project_github_trigger_settings_set` | `NewProjectTriggerSettingsSetAction` |
 
-Der abweichende Name `scion_project_github_trigger_source_settings` lässt die
-bestehende T02-Datenquelle `scion_project_github_trigger_settings` für die
-blockierende Readiness-Prüfung unverändert.
+`scion_project_github_trigger_source_settings` is separate from the
+existing T02 data source `scion_project_github_trigger_settings`, which
+performs the blocking readiness check.
 
-## Primärrouting
+<a name="primärrouting"></a>
 
-`scion_github_repo_routing` verwaltet ausschließlich das explizite Primärziel
-für eine Installation und ein Repository. Die Projektbindung verwaltet G04.
-Der Import verwendet `installationID/owner/repo`, etwa `101/testorg/shared`.
-Die Installations-ID muss positiv sein; `owner/repo` muss kleingeschrieben sein.
+## Primary routing
 
-Der Hub liefert Kandidaten auch ohne explizites Ziel. Er ergänzt gespeicherte
-Ziele unabhängig von der Kandidatenliste. `stale_primary` behält daher die
-gespeicherte Ziel-ID, auch wenn der Hub keinen Kandidaten mehr meldet. Der
-Provider übernimmt vorhandene Ziele nicht per Create. Er verweigert Updates
-eines stale Primary und löscht nur mit `?installation=…`.
+`scion_github_repo_routing` manages only the explicit primary target for
+an installation and repository. G04 manages the project binding. Import
+uses `installationID/owner/repo`, for example `101/testorg/shared`.
+The installation ID must be positive and `owner/repo` must be lowercase.
 
-Der Provider prüft Installation, Hub und Identität, bevor bestätigte Abwesenheit
-den State entfernt. Ein 404 der Installation, des Routing-Endpunkts oder eines
-Projekts reicht dafür nicht. Bei einer extern geänderten Ziel-ID bleibt der alte
-State erhalten. Prüfen Sie die Änderung und importieren Sie das Ziel bei Bedarf
-ausdrücklich neu. Eine Kandidatenliste kann gecacht oder gekürzt sein.
+The Hub also returns candidates without an explicit target. It reports
+stored targets independently of the candidate list. `stale_primary`
+preserves the stored target ID even if the Hub no longer reports a
+candidate. Create does not adopt existing targets. The provider rejects
+updates to a stale primary and deletes only with `?installation=…`.
 
-Der Hub bietet weder Routing-Revision noch bedingtes PUT oder DELETE an.
-Vor der Mutation vergleicht der Provider das aktuelle Ziel mit dem State;
-danach bestätigt er das Ergebnis per GET. Verwenden Sie für jede Route nur
-einen Writer über alle Terraform-States und anderen Clients hinweg.
+The provider verifies the installation, Hub, and identity before removing
+state for a confirmed absence. A `404` from the installation, routing,
+or project endpoint is not sufficient. If the target ID changes externally,
+the provider preserves the previous state. Verify the change and explicitly
+reimport the target if needed. Candidate lists may be cached or truncated.
 
-## Projektquellen
+The Hub has no routing revision or conditional PUT or DELETE. The provider
+compares the current target with state before mutation and confirms the
+result with GET. Use one writer per route across Terraform states and
+other clients.
 
-Die Datenquellen und die Action verlangen Projekt-UUID, Installation und
-Repository. Sie prüfen diese Zuordnung am projektbezogenen GitHub-Endpunkt.
-Die Einstellungs-Datenquelle zeigt Schalter, Textlänge in Bytes und bereinigte
-Statuswerte. Sie speichert weder den Antworttext noch rohe Fehlermeldungen.
-Die Action setzt beide Felder mit höchstens einem PUT und prüft das Ergebnis
-per GET. Sie verwaltet keinen eigenen State und bietet keinen Reset oder
-Destroy an. Eingabetext kann in Terraform-Plänen stehen und in GitHub erscheinen.
+<a name="projektquellen"></a>
 
-Die Optionen-Datenquelle unterscheidet leere vollständige Listen, gekürzte
-Listen, Fehler und nicht verifizierbare Cache-Daten. Labels und Branches können
-private Namen enthalten. Der Hub versieht seine Cache-Einträge weder mit der
-Installations-ID noch mit einer Projektversion. `fetched_at` stammt von der
-Hub-Uhr am Ende der ursprünglichen Cache-Füllung, auch bei Cache-Treffern.
-Ent setzt `updated` beim Schreiben des Projekts per `time.Now()` im
-schreibenden Prozess. Der Wert markiert keinen Commit und ist keine Revision.
+## Project sources
 
-Der Provider prüft Projektbindung und `updated` vor und nach dem Abruf.
-Er gibt Labels und Branches nur aus, wenn die Bindung bestätigt bleibt,
-`updated` gleich bleibt und `fetched_at` mehr als 15 Sekunden danach liegt.
-15 Sekunden sind der Timeout für die Cache-Füllung. Ändert sich `updated`
-oder ist der Abstand zu klein, bleiben die Werte leer. Der Status ist dann
-`unverified_cache`.
-Diese Heuristik setzt synchronisierte Uhren der beteiligten Hub- und
-Schreibprozesse voraus. Sie beweist weder die Herkunft eines Cache-Eintrags
-noch ersetzt sie eine atomare Versionsprüfung. `commands_in_use` liest der Hub
-direkt aus Projekttriggern.
+The data sources and Action require the project UUID, installation, and
+repository. They verify the binding at the project GitHub endpoint.
+The settings data source returns toggles, text length in bytes, and
+sanitized status values. It does not store response text or raw errors.
+The Action sets both fields with at most one PUT and verifies the result
+with GET. It does not own state or offer reset or destroy. Input text can
+appear in Terraform plans and on GitHub.
 
-Der Settings-Handler schreibt im Hub einen vollständigen Projekt-Snapshot.
-Die G04-Schreibpfade und die G05-Action teilen eine Sperre pro Projekt im
-selben Provider-Prozess. Die G05-Action hält sie von der Vorprüfung bis zum
-Rücklesen.
-Koordinieren Sie Schreibvorgänge anderer Prozesse oder Clients am selben
-Projekt weiterhin separat.
+The options data source distinguishes complete empty lists, truncated
+lists, errors, and unverifiable cache entries. Labels and branches can
+include private names. The Hub does not tag cache entries with an
+installation ID or project revision. `fetched_at` uses the Hub clock at
+the end of the original cache fill, including on cache hits. The writer
+sets `updated` with `time.Now()` when it writes the project. This timestamp
+does not identify a commit or revision.
 
-## Gepinnter Scion-Vertrag
+The provider checks the project binding and `updated` before and after
+retrieval. It returns labels and branches only if the binding remains
+verified, `updated` is unchanged, and `fetched_at` is more than 15 seconds
+later than `updated`. The cache fill has a 15-second timeout. If `updated`
+changes or the interval is too short, the values stay empty and the status
+is `unverified_cache`. This check assumes synchronized Hub and writer
+clocks. It does not prove cache provenance or replace atomic version
+checking. The Hub reads `commands_in_use` directly from project triggers.
 
-Geprüft an `8333e761f381d4baa0ea8019712aa76ec97ea03d`:
+The settings handler writes a complete project snapshot in the Hub.
+G04 writes and the G05 Action share a per-project lock within the same
+provider process. The G05 Action holds the lock from preflight through
+readback. Coordinate writes to the same project from other processes
+or clients separately.
 
-- [Router: Rechte und Gates][router], [Kandidaten und gespeicherte Ziele][routes],
-  [PUT und DELETE][writes], [Installations-GET][installation].
-- [Projektbindung und GitHub-Scope][binding], [Projekt-Snapshot für den Options-Cache][project].
-- [Settings-DTO, Rechte und Snapshot-Write][settings], [Snapshot-Felder im Store][store].
-- [Ent-Zeitstempel][project-time], [Hub-Uhr][hub-clock].
-- [Options-DTO und Cache-Schlüssel][cache], [Options-Gates, Cache und Abruf][options].
+<a name="gepinnter-scion-vertrag"></a>
+
+## Pinned Scion contract
+
+Checked on `8333e761f381d4baa0ea8019712aa76ec97ea03d`:
+
+- [Router: Permissions and gates][router], [Candidates and stored targets][routes],
+  [PUT and DELETE][writes], [Installation GET][installation].
+- [Project binding and GitHub scope][binding], [Project snapshot for the Options cache][project].
+- [Settings DTO, permissions, and snapshot write][settings], [Stored snapshot fields][store].
+- [Project timestamp][project-time], [Hub clock][hub-clock].
+- [Options DTO and Cache Key][cache], [Options gates, cache, and retrieval][options].
 
 [router]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/server.go#L9525-L9538
 [routes]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/github_app_repo_routing.go#L141-L442

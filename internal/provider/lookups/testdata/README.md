@@ -1,53 +1,56 @@
-# Scion-Verträge für T02
+<a name="scion-verträge-für-t02"></a>
 
-Die JSON-Fixtures bilden ausgewählte Felder von [Scion v0.4.0-preview.6 bei
-`8333e761f381d4baa0ea8019712aa76ec97ea03d`][pin] ab. Die Werte sind synthetisch.
-Alle Pfade sind relativ zu `/api/v1`; `P` steht für `/projects/{projektUUID}`.
+# Scion contracts for T02
 
-| GET | Antwort und Prüfung |
+The JSON fixtures represent selected fields from [Scion v0.4.0-preview.6 at
+`8333e761f381d4baa0ea8019712aa76ec97ea03d`][pin]. All values are synthetic.
+Paths are relative to `/api/v1`; `P` stands for `/projects/{projectUUID}`.
+
+| GET | Response and checks |
 |---|---|
-| `P` | Das Projektobjekt liegt auf oberster Ebene (`id`, `name`, `slug`). Der [Handler][project] verlangt `project.read` und kann eine Verweigerung als `404` maskieren. |
-| `/templates/{id}` | Das [Templateobjekt][template] liegt auf oberster Ebene. `scopeId` ist für projektspezifische Templates [maßgeblich][scope]. `projectId` ist kein Ersatz. Für die Baseline ist nur `active` mit passendem Projekt-Scope oder globalem Scope verwendbar. `404` kann fehlende Sicht bedeuten. |
-| `P/github` | Die [Projektsicht][github] verlangt `project.read`. `association.installation_id` kann `null` sein. `authorized`, `verified` und `write_allowed` sind unabhängig. `permissions.app_granted`, `requested` und `effective` stehen für unterschiedliche Ebenen. `triggers_readiness` fehlt bei geschlossenem GitHub-Trigger-Gate. |
-| `P/triggers/dialects` | Die [Dialektliste][dialects] verlangt `trigger.read` und das allgemeine Trigger-Gate. Die Baseline braucht `cel` mit `admitted: true`. Die Liste meldet keine CEL-Version und belegt das GitHub-Gate nicht. |
-| `/trigger-presets?source=github` | Die [Presetliste][presets] braucht Authentifizierung und beide Trigger-Gates. T02 erwartet `github.label_added` von `github` in Version `1`. Die Datenquelle kompiliert kein Preset. |
-| `P/trigger-sources/github` | Die [Quellensicht][source] verlangt `project.read` und beide Trigger-Gates. `routing.status=none` ist nur bei einem einzelnen Kandidaten eindeutig. Fehlender Status ist kein `none`. `ok` erfordert das Zielprojekt als aktives Primärprojekt. `stale_primary` und Routingwarnungen wie `multi_project_repo` blockieren die Vorprüfung. |
+| `P` | The project object is at the top level (`id`, `name`, `slug`). The [handler][project] requires `project.read` and can mask denial as `404`. |
+| `/templates/{id}` | The [template object][template] is at the top level. For project-scoped templates, [`scopeId` determines the scope][scope]; `projectId` is not a substitute. The baseline uses only `active` templates with the matching project scope or global scope. `404` can indicate missing visibility. |
+| `P/github` | The [project view][github] requires `project.read`. `association.installation_id` can be `null`. `authorized`, `verified`, and `write_allowed` are independent. `permissions.app_granted`, `requested`, and `effective` are distinct permission levels. `triggers_readiness` is absent when the GitHub trigger gate is disabled. |
+| `P/triggers/dialects` | The [dialect list][dialects] requires `trigger.read` and the general trigger gate. The baseline needs `cel` with `admitted: true`. The list does not report the CEL version or verify the GitHub gate. |
+| `/trigger-presets?source=github` | The [preset list][presets] requires authentication and both trigger gates. T02 expects `github.label_added` from `github` at version `1`. The data source does not compile a preset. |
+| `P/trigger-sources/github` | The [source view][source] requires `project.read` and both trigger gates. `routing.status=none` is unambiguous only with one candidate. A missing status is not `none`. `ok` requires the target project to be the active primary project. `stale_primary` and routing warnings such as `multi_project_repo` block preflight. |
 
-`checked_at` bezeichnet den Zeitpunkt der App-Metadaten im [Hub-Cache][cache].
-Der Vertrag liefert für die Assoziation kein eigenes Cache-Alter. Die Anzeige
-`verified` kann auf internen Caches beruhen. Ein aktives Projektrouting belegt
-keinen Repository-Zugriff: Die [Kandidatenauswahl][routing] ignoriert den
-gespeicherten Installationsstatus. Die Vorprüfung blockiert deshalb auch bei
-`repo_not_accessible`, wenn das Routing sonst passen würde. Der Erfolg ist
-ein Befund über die gelesenen Voraussetzungen. Er bestätigt weder einen
-frischen Token-Mint noch die aktuelle Zustellung oder den Agent-Dispatch.
+`checked_at` is the timestamp of the App metadata in the [Hub cache][cache].
+The contract exposes no separate cache age for the association. `verified`
+can rely on internal caches. Active project routing does not prove repository
+access because [candidate selection][routing] ignores the stored installation
+status. Preflight therefore also blocks `repo_not_accessible` when the routing
+otherwise matches. Success only verifies the prerequisites that were read.
+It does not verify fresh token issuance, delivery, or agent dispatch.
 
-Die HTTPS-Fixtures erlauben nur die benannten GET-Aufrufe mit dem simulierten
-Projekt-Credential und antworten mit `can.bind=false` und `can.discover=false`.
-Der Test arbeitet ohne App-Admin. Im gepinnten Hub braucht ein projektgebundener
-Benutzer-Token auf dem Zielprojekt [`trigger:read`][dialect-auth] für den Dialekt
-und [`project:read`][source-auth] für die GitHub-Quellensicht. `project:read`
-allein reicht nicht. Die [Presetliste][preset-auth] braucht keinen zusätzlichen
-Scope. Das Projekt-Template verlangt Leserechte für dieses Template.
+The HTTPS fixtures allow only the named GET calls with the synthetic
+project credential. They return `can.bind=false` and `can.discover=false`.
+The test does not need a GitHub App administrator. In the pinned Hub, a
+project-scoped user token needs [`trigger:read`][dialect-auth] for the dialect
+and [`project:read`][source-auth] for the GitHub source view on the target
+project. `project:read` alone is insufficient. The [preset list][preset-auth]
+requires no additional scope. A project template requires read permission
+for that template.
 
-Die Fixtures prüfen den Provider-Vertrag. Sie weisen keine Rechte auf einem
-laufenden Ziel-Hub nach. Der Hub kann bei `GET P` fehlende Projektgruppen aus
-älteren Datenbeständen selbst nachtragen, ohne Role Bindings zu vergeben.
-Für die Baseline sollen die Gruppen des vorbereiteten Projekts schon bestehen.
+These fixtures check the provider contract. They do not prove permissions
+on a running target Hub. In `GET P`, the Hub can backfill missing project
+groups from older data without assigning role bindings. For the baseline,
+the prepared project's groups should already exist.
 
-## Einbindung
+<a name="einbindung"></a>
 
-Die vier Konstruktoren nehmen den `*hub.Client` des Providers über
-`DataSourceData` entgegen. Der Client ergänzt die API-Basis, dekodiert die
-Antwort und liefert bereinigte Fehler. Jede Datenquelle erwartet HTTP 200.
+## Integration
 
-`scion_project` nimmt die UUID als `id` oder die Hosted-Referenz als
-`project_ref` entgegen. Verweise auf das Projekt verwenden die kanonische
-Ausgabe `id`. Für ein projektspezifisches `scion_template` muss `project_id`
-angegeben werden. Die Vorprüfung `scion_project_github_trigger_settings`
-erwartet `project_id`, `repository` (`owner/repo`) und `installation_id`.
-Die Vorprüfung gibt bei Erfolg die Projekt-UUID als `id` aus. Diese Ausgabe
-kann der Trigger als `project_id` referenzieren.
+The four constructors receive the provider's `*hub.Client` through
+`DataSourceData`. The client adds the API base, decodes the response, and
+returns sanitized errors. Each data source expects HTTP 200.
+
+`scion_project` takes the UUID as `id` or the hosted reference as
+`project_ref`. Use the canonical `id` output to refer to the project.
+For a project-scoped `scion_template`, specify `project_id`.
+`scion_project_github_trigger_settings` expects `project_id`, `repository`
+(`owner/repo`), and `installation_id`. On success, the preflight returns the
+project UUID as `id`. The trigger can use that output as `project_id`.
 
 [pin]: https://github.com/GoogleCloudPlatform/scion/tree/8333e761f381d4baa0ea8019712aa76ec97ea03d
 [project]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/handlers_projects_core.go#L3919-L3979

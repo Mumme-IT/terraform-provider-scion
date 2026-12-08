@@ -1,12 +1,12 @@
 ---
 page_title: "Scion Provider"
 description: |-
-  Der Scion-Provider verwaltet die Konfiguration eines Scion Hub mit Terraform.
+  The Scion provider manages Scion Hub configuration with Terraform.
 ---
 
 # Scion Provider
 
-Der Scion-Provider verwaltet unter anderem Projekte, GitHub-Trigger und Webhook-Endpunkte. Die Provider-Version `0.4.0` verwendet den API-Vertrag von Scion `v0.4.0`. Terraform Core 1.11 oder neuer ist erforderlich. Terraform Actions benötigen Core 1.14 oder neuer.
+The Scion provider manages projects, GitHub triggers, webhook endpoints, and other Scion Hub configuration. Provider version `0.4.0` uses the Scion `v0.4.0` API contract. It requires Terraform Core 1.11 or later. Terraform Actions require Core 1.14 or later.
 
 ```terraform
 terraform {
@@ -21,6 +21,6 @@ terraform {
 provider "scion" {}
 ```
 
-Setze `SCION_ENDPOINT` auf die HTTPS-Adresse des Hub ohne `/api/v1`. Stelle `SCION_TOKEN` über die geschützte Umgebung bereit. Die Rechte des Credentials begrenzen, welche Projekte und Funktionen der Provider verwalten kann.
+Set `SCION_ENDPOINT` to the Hub's HTTPS address without `/api/v1`. Supply `SCION_TOKEN` through a protected environment. The token's permissions determine which projects and features the provider can manage.
 
-Ein GitHub-Trigger setzt eine konfigurierte GitHub App, ihre Installation, ein Projekt und ein Agent-Template voraus. Das [PR-Label-Beispiel](https://github.com/Mumme-IT/terraform-provider-scion/tree/main/examples/github-pr-label) verwendet diese vorhandenen Objekte und verwaltet den Trigger.
+A GitHub trigger requires a configured GitHub App, an installation, a project, and an agent template. The [PR label example](https://github.com/Mumme-IT/terraform-provider-scion/tree/main/examples/github-pr-label) uses these existing objects and manages the trigger.

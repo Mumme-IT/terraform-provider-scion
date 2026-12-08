@@ -1,22 +1,28 @@
-# Scion: Review-Agent bei einem neuen PR-Label
+<a name="scion-review-agent-bei-einem-neuen-pr-label"></a>
 
-Das Beispiel verwaltet den Trigger `pr-label-review` in einem vorhandenen Scion-Projekt. Er startet einen Agenten, wenn der festgelegte GitHub-Sender einem PR das Label `agent:review` hinzufügt. Ein bereits vorhandenes Ziellabel genügt nicht, wenn das Ereignis ein anderes Label hinzufügt. Fork-PRs und Bots sind über die Preset-Regeln ausgeschlossen. Die zusätzliche CEL-Regel vergleicht `sender_id` als Dezimalstring und lehnt Ereignisse ohne dieses Attribut ab. PR-Autor, Login und Installations-ID ersetzen die Sender-ID nicht.
+# Scion: Start a review agent when a PR label is added
 
-Der Agent verwendet die literale ID des vorhandenen Templates und ein GitHub-Token der Installation. Der feste Task liest den Kontext aus `SCION_TRIGGER_EVENT_FILE`. Die Definition enthält weder einen Checkout des PR-Branches noch einen Kommentar. Weil die Sender-Regel die Preset-Regeln ergänzt, bleibt `match.form` ungesetzt. GitHub App, Installation, Projekt, Routing und Template bleiben beim Betreiber.
+This example manages the `pr-label-review` trigger in an existing Scion project. The trigger starts an agent when the configured GitHub sender adds the `agent:review` label to a pull request. An event that adds a different label does not match, even if the target label is already present. The preset rules exclude fork PRs and bots. The extra CEL rule compares `sender_id` as a decimal string and rejects events without it. The PR author, login, and installation ID are not substitutes for the sender ID.
 
-**Stand:** `terraform validate` hat das Beispiel mit dem lokalen Provider-Build unter Terraform 1.11.4 und 1.14.9 geprüft. Automatisierte E2E-Tests sind zunächst zurückgestellt; der Betreiber prüft den Trigger selbst an einem Projekt. Dieses Beispiel belegt keinen Live-Lauf und erteilt keine Freigabe nach T08.
+The agent uses the literal ID of the existing template and a GitHub installation token. Its fixed task reads the context from `SCION_TRIGGER_EVENT_FILE`. The definition does not check out the PR branch or post a comment. Because the sender rule adds to the preset rules, `match.form` is unset. The operator manages the GitHub App, installation, project, routing, and template.
 
-## Voraussetzungen
+**Status:** `terraform validate` passed with a local provider build on Terraform 1.11.4 and 1.14.9. Automated end-to-end testing is deferred. The operator tests the trigger in their own project. This example does not verify a live run or satisfy T08 acceptance.
 
-- Terraform Core ≥ 1.11 und ein Build von `mumme-it/scion`, der die Datenquellen und `scion_trigger` aus dem Beispiel bereitstellt. Das Beispiel benötigt keine Terraform Actions. Optionale Terraform Actions für Pause und Resume setzen Core ≥ 1.14 voraus. Referenz ist [Scion `v0.4.0`](../../docs/compatibility.md#prüfung-der-stable-version). Für die Abnahme den Provider-Build und den tatsächlich ausgerollten Hub prüfen.
-- Ein vorhandenes Projekt mit dem erwarteten GitHub-Remote und ein aktives globales oder projektgebundenes Agent-Template. Der Template-Lookup verwendet die Projekt-ID in beiden Fällen. Ein namensgleiches Template in einem anderen Scope ist kein Ersatz. Der Runtime Broker muss die Event-Datei für den Agenten bereitstellen.
-- Der Betreiber aktiviert `hub.triggers` und `hub.github_triggers`. Er richtet die GitHub App mit erreichbarem HTTPS-Ingress ein und gibt das Repository in der Installation frei.
-- `scion_project_github_trigger_settings` prüft lesend CEL, Preset, Projektbindung, Repository, Installation, Berechtigungsmetadaten und Routing. Der Trigger bezieht seine Projekt-ID aus diesem Lookup. Ein Fehler im Lookup blockiert den Plan. Die Prüfung belegt weder Trigger-Schreibrechte noch Token-Ausstellung, Webhook-Zustellung oder einen Laufzeitstart.
-- Das Benutzer-Credential für CI hat die erforderlichen Leserechte sowie `trigger.list`, `trigger.read`, `trigger.create`, `trigger.update` und `trigger.delete`. Der Dispatch braucht `agent.create` und das Recht, die wirksame Agent-Rolle zu delegieren. App-Adminrechte sind dafür nicht vorausgesetzt.
+<a name="voraussetzungen"></a>
 
-## Lokalen Build validieren
+## Prerequisites
 
-Solange kein veröffentlichter Provider verfügbar ist, vom Stammverzeichnis des Repositorys aus einen lokalen Build validieren:
+- Terraform Core 1.11 or later and a `mumme-it/scion` build that provides the data sources and `scion_trigger` used here. The example does not need Terraform Actions. The optional pause and resume Actions require Core 1.14 or later. The reference is [Scion `v0.4.0`](../../docs/compatibility.md#stable-release-verification). For acceptance, verify the provider build and the deployed Hub.
+- An existing project with the expected GitHub remote and an active global or project-scoped agent template. The template lookup uses the project ID in either case. A template with the same name in another scope is not a substitute. The runtime broker must make the event file available to the agent.
+- Enable `hub.triggers` and `hub.github_triggers`. Configure the GitHub App with a reachable HTTPS ingress and grant its installation access to the repository.
+- `scion_project_github_trigger_settings` checks CEL, the preset, the project binding, the repository, the installation, permission metadata, and routing through read-only calls. The trigger takes its project ID from this lookup. A lookup error blocks the plan. The check does not verify trigger write permissions, token issuance, webhook delivery, or an agent start.
+- The CI user credential needs the relevant read permissions and `trigger.list`, `trigger.read`, `trigger.create`, `trigger.update`, and `trigger.delete`. Dispatch needs `agent.create` and permission to delegate the effective agent role. GitHub App administrator permissions are not required.
+
+<a name="lokalen-build-validieren"></a>
+
+## Validate a local build
+
+If a published provider is not available, validate a local build from the repository root:
 
 ```sh
 build_dir="$(mktemp -d)"
@@ -32,21 +38,23 @@ EOF
 TF_CLI_CONFIG_FILE="$build_dir/terraform.rc" terraform -chdir=examples/github-pr-label validate
 ```
 
-In diesem Modus `terraform init` auslassen. `terraform validate` benötigt weder Hub-Zugang noch Credentials und prüft das Beispiel gegen das lokale Provider-Schema. Die nachfolgenden Schritte für die geschützte Umgebung setzen eine freigegebene Installationsquelle voraus.
+Skip `terraform init` in this mode. `terraform validate` checks the example against the local provider schema without Hub access or credentials. The protected environment steps below require an approved installation source.
 
-## Plan, Apply und Refresh
+<a name="plan-apply-und-refresh"></a>
 
-Im Verzeichnis `examples/github-pr-label` arbeiten. `SCION_ENDPOINT` auf die HTTPS-Basis des Hub ohne `/api/v1` setzen. `SCION_TOKEN` aus der geschützten Umgebung beziehen. Das Token weder in Terraform-Variablen noch in `*.tfvars`, Ausgaben oder Logs übernehmen. So enthält die Konfiguration kein Provider-Secret für Plan oder State.
+## Plan, apply, and refresh
 
-| Terraform-Eingabe | Wert |
+Work in `examples/github-pr-label`. Set `SCION_ENDPOINT` to the Hub's HTTPS base URL without `/api/v1`. Supply `SCION_TOKEN` through the protected environment. Keep the token out of Terraform variables, `*.tfvars`, outputs, and logs. This keeps the provider secret out of the configuration that feeds the plan and state.
+
+| Terraform input | Value |
 |---|---|
-| `TF_VAR_project_id` | UUID des geprüften Zielprojekts |
-| `TF_VAR_template_id` | UUID des aktiven globalen oder projektgebundenen Agent-Templates |
-| `TF_VAR_repository` | Erwartetes GitHub-Repository als `owner/repo`, ohne URL |
-| `TF_VAR_installation_id` | Erwartete GitHub-App-Installations-ID als positive Ganzzahl bis `9223372036854775807` |
-| `TF_VAR_sender_id` | Positive numerische GitHub-Benutzer-ID des freigegebenen Senders, z. B. `12345678` |
+| `TF_VAR_project_id` | UUID of the verified target project |
+| `TF_VAR_template_id` | UUID of the active global or project-scoped agent template |
+| `TF_VAR_repository` | Expected GitHub repository as `owner/repo`, without a URL |
+| `TF_VAR_installation_id` | Expected GitHub App installation ID as a positive integer no greater than `9223372036854775807` |
+| `TF_VAR_sender_id` | Positive numeric GitHub user ID of the authorized sender, for example `12345678` |
 
-Die folgenden Schritte sind für die geschützte Umgebung vorgesehen. Provider und Version müssen dort aus der freigegebenen Quelle verfügbar sein. State verschlüsselt und zugriffsbeschränkt ablegen. Gespeicherte Pläne im geschützten Arbeitsbereich behalten.
+Run the following steps in the protected environment. Make the provider and version available from the approved installation source. Store state with encryption and restricted access. Keep saved plans in the protected workspace.
 
 ```sh
 terraform init
@@ -54,54 +62,60 @@ terraform validate
 terraform plan -out=create.tfplan
 ```
 
-**Die Anlage ist sofort aktiv.** Die Baseline kann keinen pausierten Trigger anlegen. Ein nachträgliches Pausieren schließt das aktive Zeitfenster nicht. Wenn bereits das erste aktive Zeitfenster unzulässig ist, den Create nicht anwenden.
+**The trigger is active as soon as it is created.** The baseline cannot create a paused trigger. Pausing later does not eliminate the initial window when it is active. If that window is unacceptable, do not apply the create plan.
 
-Den gespeicherten Plan prüfen: Für die Neuanlage muss er genau einen Add für `scion_trigger.review` zeigen. Prüfen, dass `match.types` nur `github.pull_request.labeled` enthält, die erste Regel das Label-Delta sowie PR-, Fork- und Bot-Merkmale prüft und die zweite Regel nur die freigegebene Sender-ID zulässt. Außerdem Template-ID, Projekt und die einzelne Dispatch-Aktion prüfen. Erst nach Freigabe exakt diesen Plan mit State-Lock und derselben Hub- und Berechtigungsgrenze anwenden. Ein gespeicherter Plan garantiert keine erneute Readiness-Abfrage beim Apply. Wenn sich Bindung, Routing oder Rechte seit dem Plan geändert haben, neu planen und erneut freigeben.
+Review the saved plan. A new trigger must show exactly one addition for `scion_trigger.review`. Verify that `match.types` contains only `github.pull_request.labeled`. The first rule must check the label change and the PR, fork, and bot attributes. The second rule must allow only the approved sender ID. Verify the template ID, project, and single dispatch action. After approval, apply that exact plan with state locking and the same Hub and authorization scope. Applying a saved plan does not guarantee another readiness check. If binding, routing, or permissions changed since planning, generate and approve a new plan.
 
 ```sh
 terraform apply create.tfplan
 ```
 
-Nach erfolgreicher Anlage die gelesene Trigger-ID und den Status im erwarteten Projekt prüfen. Dann einen zweiten regulären Plan und einen Refresh-only-Plan erstellen:
+After creation, verify the trigger ID and status in the expected project. Then create a second normal plan and a refresh-only plan:
 
 ```sh
 terraform plan -detailed-exitcode
 terraform plan -refresh-only -out=refresh.tfplan
 ```
 
-Der zweite reguläre Plan muss leer sein (Exitcode `0`; `2` bedeutet Änderungen, `1` einen Fehler). Der Refresh-only-Plan zeigt externe Änderungen am gelesenen Zustand. Nur wenn geprüfte Änderungen in den State übernommen werden sollen, `terraform apply refresh.tfplan` ausführen. Ein Refresh-only-Apply ändert die Trigger-Definition im Hub nicht. Ein nachfolgender regulärer Plan zeigt, ob die Definition vom Soll abweicht.
+The second normal plan must be empty (exit code `0`; `2` means changes and `1` means failure). The refresh-only plan shows external changes to the observed state. Run `terraform apply refresh.tfplan` only to accept reviewed changes into state. A refresh-only apply does not change the trigger definition in the Hub. A later normal plan shows whether the definition differs from the configuration.
 
-## Unklare Anlage und Import
+<a name="unklare-anlage-und-import"></a>
 
-Ein Timeout, Abbruch oder `5xx` nach dem POST beweist nicht, dass die Anlage fehlgeschlagen ist. Auch bei einem Namenskonflikt den Apply nicht wiederholen und keinen Ersatznamen wählen.
+## Recover from an uncertain create and import
 
-1. Schreibende Läufe anhalten. Falls die Antwort oder Diagnose eine Trigger-UUID enthält, das Item im bestätigten Hub und Zielprojekt lesend prüfen. Sonst die Trigger-Liste im Zielprojekt vollständig über alle Seiten lesen und exakt nach `pr-label-review` suchen. Die Definition jedes Kandidaten über den Item-Read prüfen.
-2. Projekt, Quelle, Regeln, Aktionen und Template mit der geplanten Definition vergleichen. Gleiche Konfiguration beweist kein Eigentum. Eine leere, eingeschränkte oder unvollständige Sicht beweist keine Abwesenheit. Bei unklarer Sicht Anlage und Übernahme blockiert lassen, bis der Betreiber die Existenz und das Eigentum geklärt hat.
-3. Nur eine ausdrücklich zur Übernahme freigegebene, geprüfte Definition importieren. Wenn der Ziel-State die geprüfte UUID bereits unter `scion_trigger.review` führt, genügt der Readback. Erst nach belastbar bestätigter Abwesenheit einen neuen Create planen.
+A timeout, cancellation, or `5xx` after the POST does not prove that creation failed. A name conflict is also not a reason to repeat the apply or choose a replacement name.
 
-Mit denselben Eingaben und derselben Hub-Identität importieren. Im isolierten Import-Test den bisherigen schreibenden Lauf sperren. Zu jedem Zeitpunkt darf nur ein State als schreibender Eigentümer desselben Triggers dienen.
+1. Stop all runs that can write. If the response or diagnostic includes a trigger UUID, read that item in the verified Hub and target project. Otherwise, read every page of the trigger list in the target project and look for the exact name `pr-label-review`. Read each candidate's individual definition.
+2. Compare the project, source, rules, actions, and template with the planned definition. Matching configuration does not prove ownership. An empty, restricted, or incomplete view does not prove absence. If evidence is inconclusive, do not create or adopt the trigger until the operator confirms existence and ownership.
+3. Import only a verified definition explicitly approved for adoption. If the target state already lists the verified UUID under `scion_trigger.review`, readback is sufficient. Plan a new create only after confirming absence.
+
+Import with the same inputs and Hub identity. For an isolated import test, block writes from the previous owner. Only one state may manage writes to the trigger at a time.
 
 ```sh
-terraform import scion_trigger.review 'PROJEKT_UUID/TRIGGER_UUID'
+terraform import scion_trigger.review 'PROJECT_UUID/TRIGGER_UUID'
 terraform plan -detailed-exitcode
 ```
 
-Beide Platzhalter durch kanonische UUIDs ersetzen. Triggername, Delivery-GUID und Event-ID sind keine Trigger-UUIDs. Der Import liest die Definition und aktualisiert den State; er legt nichts an und schaltet den Trigger nicht um. Bei Abweichungen erst den Plan prüfen, bevor eine bewusste Korrektur freigegeben wird.
+Replace both placeholders with canonical UUIDs. The trigger name, delivery GUID, and event ID are not trigger UUIDs. Import reads the definition and updates state. It does not create or toggle the trigger. Review any drift in the plan before approving a correction.
 
-## Externe Pause und konkurrierende Änderungen
+<a name="externe-pause-und-konkurrierende-änderungen"></a>
 
-`status` und `status_reason` sind beobachtete Werte. Eine externe Pause bleibt bei Import, Refresh und Definitionsänderung erhalten. Bei einem Revisionskonflikt nicht erneut anwenden: neu lesen, neu planen und erneut freigeben. Ein veralteter Plan darf die neuere Definition nicht überschreiben.
+## External pauses and concurrent changes
 
-Ein Entzug des Repository-Zugriffs kann den Trigger als `paused` mit Grund `source_deleted` zurücklassen. Den Zugriff außerhalb von Terraform klären. Die Wiederherstellung des Zugriffs hebt die Pause nicht auf. Resume ist ein eigener, ausdrücklich freizugebender Betriebsschritt mit erneuter Quellen- und Rechteprüfung.
+`status` and `status_reason` are observed values. Import, refresh, and definition changes preserve an external pause. If revisions conflict, read again, create a new plan, and get fresh approval. A stale plan must not overwrite the newer definition.
 
-## Manueller Projektcheck und spätere Sandbox-Abnahme
+Revoking repository access can leave the trigger `paused` with the reason `source_deleted`. Resolve access outside Terraform. Restoring access does not resume the trigger. Resume is a separate operation that requires explicit approval and a fresh check of the source and permissions.
 
-Den manuellen Projektcheck nur in einem freigegebenen Projekt ausführen. Unprivilegierte PR-Jobs verwenden nur lokale Fixtures. Für die spätere T08-Abnahme bleiben T05 und T07 sowie eine getrennte Sandbox mit dediziertem Repository und geschütztem Job erforderlich. Nur kurzlebige, begrenzte Credentials verwenden. Die folgenden Prüfschritte beschreiben diese spätere Abnahme; sie wurden hier nicht ausgeführt.
+<a name="manueller-projektcheck-und-spätere-sandbox-abnahme"></a>
 
-1. Create, Readback und einen zweiten leeren Plan nachweisen. Den Trigger in einen isolierten State importieren und den bisherigen schreibenden Lauf gesperrt halten.
-2. Eine externe CEL-Änderung im regulären Plan nachweisen. Die Korrektur mit der zum Plan gehörenden Revision anwenden. Mit einem veralteten Plan separat nachweisen, dass keine neuere Definition überschrieben wird.
-3. Den Trigger extern pausieren. Nach Import, Refresh und Definitionsänderung den Status `paused` prüfen. Repository-Entzug nur in einer separaten, dafür freigegebenen Fixture testen: `source_deleted`, verweigertes Resume und nach Wiederherstellung ausschließlich explizites Resume.
-4. Den echten GitHub-Label-Fall und die Gegenproben aus der [E2E-Fallmatrix](../../docs/implementation-plan.md#e2e-fallmatrix-für-t06t08) nachweisen. Delivery, Event-ID und Terraform-Trigger-ID bis zum terminalen Fire korrelieren. Für den Treffer `dispatch_agent`, `status=fired` und den gestarteten Agenten samt Template und Event-Datei prüfen. `202` und Simulation bestätigen keinen Laufzeitstart.
-5. Das Löschen der Trigger-Definition nur nach gesonderter Freigabe prüfen. Bereits gestartete Agenten separat abschließen. Die bereitgestellten Elternobjekte nicht löschen.
+## Manual project check and later sandbox acceptance
 
-Bereinigte CI-Evidenz enthält Build und Versionen, Credential-Klasse, IDs, Zähler und Status. Keine Secrets, Task-Inhalte, Payloads, rohen Pläne oder State-Dumps veröffentlichen. Ohne T05, T07 und den geschützten Sandbox-Nachweis bleibt T08 offen.
+Run the manual project check only in an authorized project. Unprivileged PR jobs use only local fixtures. Later T08 acceptance still requires T05, T07, and a separate sandbox with a dedicated repository and a protected job. Use only short-lived, scoped credentials. The steps below describe that acceptance; they were not run here.
+
+1. Verify create, readback, and an empty second plan. Import the trigger into isolated state and keep writes from the previous owner blocked.
+2. Verify that a normal plan detects an external CEL change. Apply the correction using the revision from that plan. Separately verify that a stale plan cannot overwrite a newer definition.
+3. Pause the trigger externally. Verify `paused` after import, refresh, and a definition change. Test repository access removal only in a separate, authorized fixture. Verify `source_deleted`, rejection of resume without access, and explicit resume after access is restored.
+4. Verify the real GitHub label event and negative cases from the [end-to-end case matrix](../../docs/implementation-plan.md#end-to-end-test-matrix-for-t06t08). Correlate the delivery, event ID, and Terraform trigger ID with the terminal fire. For the match, verify `dispatch_agent`, `status=fired`, and the started agent, including its template and event file. Neither `202` nor a simulation confirms an agent start.
+5. Test trigger deletion only with separate approval. Finish already started agents separately. Do not delete the supplied parent objects.
+
+Redacted CI evidence includes the build and versions, credential class, IDs, counts, and statuses. Do not publish secrets, task contents, payloads, raw plans, or state dumps. T08 remains open until T05, T07, and the protected sandbox run are verified.

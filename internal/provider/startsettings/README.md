@@ -1,135 +1,132 @@
-# F04: Pre-start-Hooks und Injected Skills
+<a name="f04-pre-start-hooks-und-injected-skills"></a>
 
-Maßgeblich sind [Scion `8333e761`][baseline] und die
-[API-Recherche](../../../docs/research/scion-api.md).
+# F04: Pre-start hooks and injected skills
 
-## Pre-start-Hooks
+See [Scion `8333e761`][baseline] and the
+[API research](../../../docs/research/scion-api.md).
 
-`NewPreStartHooksDataSource` liefert die Liste `scion_pre_start_hooks`.
-`NewPreStartHookDataSource` liefert den Einzelabruf `scion_pre_start_hook`.
-Beide verlangen `scope = "hub"` oder `scope = "project"`. Nur im Projekt-Scope
-ist `project_id` erforderlich. Der Einzelabruf verlangt zusätzlich `id`.
-Beide IDs sind kanonische, kleingeschriebene UUIDs.
+## Pre-start hooks
 
-| Scope | Liste | Einzelabruf |
+`NewPreStartHooksDataSource` provides the `scion_pre_start_hooks` list.
+`NewPreStartHookDataSource` provides the `scion_pre_start_hook` lookup.
+Both require `scope = "hub"` or `scope = "project"`. Only project scope
+requires `project_id`. The individual lookup also requires `id`.
+Both IDs are canonical lowercase UUIDs.
+
+| Scope | List | Individual lookup |
 | --- | --- | --- |
 | Hub | `GET /api/v1/pre-start-hooks` | `GET /api/v1/pre-start-hooks/{id}` |
-| Projekt | `GET /api/v1/projects/{projectId}/pre-start-hooks` | `GET /api/v1/projects/{projectId}/pre-start-hooks/{id}` |
+| Project | `GET /api/v1/projects/{projectId}/pre-start-hooks` | `GET /api/v1/projects/{projectId}/pre-start-hooks/{id}` |
 
-Der Hub registriert [eigene Routen für Hub-Hooks][hub-routes] und leitet
-[Projekt-Hooks separat weiter][project-routes]. Eine leere Projektliste wird
-nicht durch die Hub-Liste ersetzt. Bei Agenten kann der Hub zur Laufzeit auf
-einen aktiven Hub-Hook [zurückfallen][fallback]. Die Datenquellen zeigen nur
-Einträge im angefragten Scope, keinen effektiv geerbten Hook.
-Die [administrativen Lifecycle-Hooks][admin-routes] gehören zu O01.
+The Hub registers [Hub hook routes][hub-routes] separately from
+[project hook routes][project-routes]. The data sources report entries
+only in the requested scope. They do not substitute a Hub list for an
+empty project list or report an inherited hook. At runtime, an agent can
+[fall back][fallback] to an active Hub hook. [Administrative lifecycle
+hooks][admin-routes] are covered by O01.
 
-Der State enthält Scope, gegebenenfalls Projekt-ID, Hook-ID, Name, Slug und
-Status. Namen und Slugs dürfen keine Secrets enthalten. Der Client übernimmt
-Script, Beschreibung und Autoridentitäten nicht aus der Hub-Antwort. Die
-Projektantwort und privilegierte Hub-Antworten können den Scripttext trotzdem
-über TLS übertragen. Fehlerdiagnosen verwenden die bereinigten Fehler des
-gemeinsamen `hub.Client`. Es gibt keinen verwalteten State, der mit
-`EndpointFingerprint()` an einen Hub gebunden werden muss.
+State contains scope, project ID if applicable, hook ID, name, slug, and
+status. Do not put secrets in names or slugs. The client does not retain
+the script, description, or author identities. Project responses and
+privileged Hub responses can still transmit the script over TLS.
+Diagnostics use sanitized errors from the shared `hub.Client`. There
+is no managed state to bind to a Hub with `EndpointFingerprint()`.
 
-### Warum kein Ressourcen-Lebenszyklus auf dieser Baseline?
+<a name="warum-kein-ressourcen-lebenszyklus-auf-dieser-baseline"></a>
 
-- [Create][create] setzt neue Hooks immer auf `active` und archiviert den
-  bisherigen aktiven Hook desselben Scopes atomar. Ein archivierter Create
-  und ein späterer expliziter Aktivierungsschritt sind nicht möglich.
-- [Hub-Redaktion][hub-redaction] entfernt das Script auch für User Access
-  Tokens mit Schreibrecht. Der [Hub-PUT][hub-put] und der [Projekt-PUT][project-put]
-  kopieren bei ausgelassenem Script den vorher gelesenen Wert in das Update.
-  Der [Store][update] schreibt dieses Script ohne Vergleichsrevision.
-  Damit kann auch ein Metadaten-PUT ein konkurrierendes Script-Update
-  überschreiben. Projekt-Mutationen sind zudem auf [Session- oder
-  Dev-Credentials][project-auth] mit passendem Projektrecht beschränkt.
-- [Aktivierung][activate] archiviert andere aktive Hooks im selben Scope.
-  [Delete][delete] verweigert das Löschen eines aktiven Hooks, solange weitere
-  Hooks existieren. Das Löschen des letzten aktiven Projekt-Hooks kann den
-  Hub-Fallback wieder wirksam machen.
+### Why the baseline has no resource lifecycle
 
-Das Paket bietet daher keine Ressourcen, keinen Terraform-Import und keine
-Actions für Hooks. Bestehende Hub- und Projekt-Hooks lassen sich per UUID
-getrennt nachschlagen. Keine Provider-Operation schreibt, löscht oder
-aktiviert einen Hook.
+- [Create][create] always sets a new hook to `active` and atomically
+  archives the previous active hook in that scope. There is no way to
+  create an archived hook and activate it explicitly later.
+- [Hub redaction][hub-redaction] hides scripts even from user access
+  tokens with write permissions. The [Hub PUT][hub-put] and
+  [project PUT][project-put] copy the previously read script into an
+  update when the request omits it. The [store][update] writes that script
+  without comparing a revision, so even a metadata PUT can overwrite a
+  concurrent script update. Project mutations also require a
+  [session or dev credential][project-auth] with the appropriate project
+  permissions.
+- [Activation][activate] archives other active hooks in the same scope.
+  [Delete][delete] refuses to delete an active hook while other hooks
+  exist. Deleting the last active project hook can restore Hub fallback.
 
-## Injected Skills
+The package provides no hook resource, Terraform import, or Action.
+Look up existing Hub and project hooks separately by UUID. The provider
+does not write, delete, or activate hooks.
 
-### Einzelne Projekt- und Benutzereinträge
+## Injected skills
 
-- `NewInjectedSkillResource` stellt `scion_injected_skill` bereit.
-- `NewInjectedSkillDataSource` liest `scion_injected_skill` anhand der
-  Eintrags-UUID `id`. `NewInjectedSkillsDataSource` liest die Liste
-  `scion_injected_skills` im selben Scope.
+<a name="einzelne-projekt--und-benutzereinträge"></a>
 
-Mit `scope = "project"` ist `project_id` erforderlich. Mit `scope = "user"`
-ist `user_id` erforderlich und muss zur [über `/auth/me` bestätigten
-Identität][injection-auth-me] passen. Die User-Route `/users/me` kann keine
-fremde Benutzerliste adressieren. Für die Ressourcenoperationen müssen
-Hub-Basis und Principal zum State passen. Eine Token-Rotation derselben
-Identität ändert die Bindung nicht. Für Benutzer-POST und -DELETE benötigt
-ein User Access Token die [Hub-Grenze und den Scope
-`user_skill_injection:update`][injection-user-write]. Projektzugriffe
-prüft der Hub anhand des jeweiligen Projektrechts.
+### Individual project and user entries
 
-Die [Baseline][injection-types] unterscheidet die Eintrags-UUID von der
-referenzierten Skill-UUID in F03. `skill_uri` nimmt nicht geheime
-[`skill://`-Referenzen oder Bank-Slugs][injection-uri] entgegen. Eine nackte
-F03-UUID hat beim Hub keine Lookup-Semantik als ID. Der Provider übergibt die
-Bankreferenz unverändert und publiziert, lädt oder prüft keine Skill-Inhalte.
-Externe URLs, Querys, Fragmente und Credential-URLs werden nicht
-verwaltet. Die Datenquellen lassen solche URIs weg und setzen
-`skill_uri_redacted`. Sie übernehmen keine angereicherten Skill-Namen oder
-Slugs aus der Antwort. Verwende keine Secrets als URI-Bestandteile oder
-`skill_as`-Alias: Bankreferenzen und gültige Aliase stehen im State.
+- `NewInjectedSkillResource` provides `scion_injected_skill`.
+- `NewInjectedSkillDataSource` looks up `scion_injected_skill` by entry
+  UUID `id`. `NewInjectedSkillsDataSource` lists `scion_injected_skills`
+  in the same scope.
 
-`POST` auf der jeweiligen Collection erstellt genau einen Eintrag. Der
-Hub vergibt die UUID und verhindert doppelte URIs im selben Scope. Der
-Provider bestätigt den Eintrag lesend anhand dieser UUID. Bei Konflikt
-oder unklarem Create-Ausgang gibt es keine Adoption und kein zweites POST.
-Prüfe die Liste und importiere nur den eindeutig bestätigten Eintrag. Eine
-UUID, die nur aus einem fehlgeschlagenen Create bekannt ist, belegt kein
-Eigentum. Die Import-IDs lauten `project/<project UUID>/<entry UUID>` und
-`user/<user UUID>/<entry UUID>`. Ein Eintrag gehört in genau einen
-Terraform-Ressourcen-State.
+`scope = "project"` requires `project_id`. `scope = "user"` requires
+`user_id`, which must match the [identity verified via `/auth/me`][injection-auth-me].
+The `/users/me` route cannot address another user's list. For resource
+operations, the Hub base and principal must match state. Token rotation
+for the same identity does not change the binding. For user POST and
+DELETE, a user access token requires the
+[Hub boundary and `user_skill_injection:update` scope][injection-user-write].
+The Hub checks project access against the applicable project permission.
 
-Die autorisierte [Projekt-][injection-project] bzw.
-[Benutzerliste][injection-user] enthält alle Einträge
-[dieses Scopes][injection-store-list]. Bei fehlender UUID entfernt ein
-erfolgreicher vollständiger Listenabruf den Eintrag aus dem State.
-Fehler und Teilantworten entscheiden nicht über Abwesenheit. Die
-DELETE-Handler prüfen die Eintrags-UUID [im Projekt][injection-project-delete]
-bzw. [beim aktuellen Benutzer][injection-user-delete]. Der Provider
-bestätigt die Abwesenheit in derselben Liste. Bei einem verlorenen
-DELETE-Ergebnis liest er die Liste erneut und sendet kein zweites DELETE.
+The [baseline][injection-types] distinguishes the entry UUID from the
+referenced F03 skill UUID. `skill_uri` accepts non-secret
+[`skill://` references or bank slugs][injection-uri]. A bare F03 UUID is
+not a Hub lookup key. The provider passes the bank reference unchanged and
+does not publish, download, or verify skill content. It does not manage
+external URLs, queries, fragments, or credential URLs. The data sources
+omit those URIs, set `skill_uri_redacted`, and do not retain enriched
+skill names or slugs from the response. Do not put secrets in a URI or
+`skill_as` alias: state contains bank references and valid aliases.
 
-Die API hat kein Item-Update. Terraform ersetzt bei Änderungen den
-einzelnen Eintrag, also können eine Lücke und eine neue UUID entstehen.
-`create_before_destroy` kann bei unveränderter URI wegen des
-Duplikatlimits scheitern. Ein Collection-PUT würde [alle bestehenden
-Einträge löschen und neue UUIDs vergeben][injection-store-replace]. Der
-Provider nutzt diesen Pfad nie. `allow_progeny = true` gilt nur für
-[Benutzereinträge][injection-progeny]. `optional` und `allow_progeny`
-sind standardmäßig `false`. Ohne `sort_order` hängt der Hub den Eintrag an.
-[Gleichzeitige POSTs][injection-project-create] können dieselbe Position
-erhalten. Setze bei Bedarf explizite Positionen ungleich `0`.
+A `POST` to the collection creates one entry. The Hub assigns the UUID and
+rejects duplicate URIs in the same scope. The provider confirms the entry
+with a read by UUID. On conflict or an ambiguous create result, it does not
+adopt an entry or repeat the POST. Check the list and import only a verified
+entry. A UUID known only from a failed create does not establish ownership.
+Import IDs are `project/<project UUID>/<entry UUID>` and
+`user/<user UUID>/<entry UUID>`. Each entry has one Terraform resource owner.
 
-### Hub-Aggregat nur lesbar
+An authorized [project][injection-project] or [user][injection-user]
+list returns all entries [in that scope][injection-store-list]. A successful
+complete list removes an entry from state if its UUID is absent. Errors
+and partial responses cannot establish absence. DELETE checks the entry
+UUID [in the project][injection-project-delete] or
+[for the current user][injection-user-delete]. The provider verifies absence
+in the same list. If the DELETE response is lost, the provider reads the
+list again without sending a second DELETE.
 
-`NewHubInjectedSkillsDataSource` liefert `scion_hub_injected_skills`. Sie
-liest `system` und `user_defined` getrennt über
-[`GET /hub/settings/injected-skills`][injection-hub-get]. Es gibt keine
-Ressource und keine `hub_injected_skills_set`-Action. Der
-[Hub-PUT][injection-hub-put] ersetzt den gesamten Satz `user_defined` und
-behandelt ein fehlendes Feld als leere Liste. Einen Einzeleintrag oder
-einen isolierten Reset bietet die Route nicht an. Beim Schreiben liest
-der Handler zuerst den alten `system`-Satz und schreibt danach den
-gesamten Wert ohne Vergleichsrevision (`expectedRevision = -1`).
-Auch das [Platform-Seeding][injection-hub-seed] liest und schreibt den
-gesamten Wert ohne Vergleichsrevision. Selbst eine ausdrücklich
-angeforderte Action könnte deshalb parallele Änderungen am Hub-Satz
-oder am System-Satz überschreiben. Ein vorgelagerter GET kann dieses
-Zeitfenster nicht schließen.
+The API has no item update. Terraform replaces the individual entry for a
+change. This can leave a gap and assign a new UUID. With an unchanged URI,
+`create_before_destroy` can fail the duplicate check. A collection PUT would
+[delete existing entries and assign new UUIDs][injection-store-replace].
+The provider never uses that path. `allow_progeny = true` applies only to
+[user entries][injection-progeny]. `optional` and `allow_progeny` default
+to `false`. Without `sort_order`, the Hub appends the entry.
+[Concurrent POSTs][injection-project-create] can receive the same position.
+Set explicit nonzero positions when required.
+
+<a name="hub-aggregat-nur-lesbar"></a>
+
+### Read-only Hub aggregate
+
+`NewHubInjectedSkillsDataSource` provides `scion_hub_injected_skills`. It
+reads `system` and `user_defined` separately through
+[`GET /hub/settings/injected-skills`][injection-hub-get]. There is no resource
+or `hub_injected_skills_set` Action. The [Hub PUT][injection-hub-put] replaces
+the complete `user_defined` set and treats an omitted field as an empty list.
+The route cannot address one entry or perform an isolated reset. The handler
+reads the old `system` set, then writes the aggregate without comparing a
+revision (`expectedRevision = -1`). [Platform seeding][injection-hub-seed]
+also reads and writes the aggregate without revision comparison. Even an
+explicit Action could overwrite concurrent changes to the Hub or system
+set. A preflight GET cannot close this race.
 
 [baseline]: https://github.com/GoogleCloudPlatform/scion/tree/8333e761f381d4baa0ea8019712aa76ec97ea03d
 [hub-routes]: https://github.com/GoogleCloudPlatform/scion/blob/8333e761f381d4baa0ea8019712aa76ec97ea03d/pkg/hub/server.go#L9218-L9221

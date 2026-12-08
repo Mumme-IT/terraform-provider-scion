@@ -1,44 +1,52 @@
-# Scion-Versionsmatrix: U01 (Offline)
+<a name="scion-versionsmatrix-u01-offline"></a>
 
-Die Baseline ist Scion **[`v0.4.0`][stable-release]** bei [`8333e761f381d4baa0ea8019712aa76ec97ea03d`][basis].
-Der Vergleich gilt ausschließlich für [`121a72072bdd650713b7950f142608e42efd844e`][vergleich], nicht für `main` oder Nightly.
-Das Profil unter [`internal/compatibility`](../internal/compatibility) beschreibt Quellbefunde. Der Provider verwendet es nicht.
-`P` steht für `/api/v1/projects/{projectId}`.
+# Scion version matrix: U01 (offline)
 
-## Prüfung der Stable-Version
+The baseline is Scion **[`v0.4.0`][stable-release]** at [`8333e761f381d4baa0ea8019712aa76ec97ea03d`][basis].
+The comparison applies exclusively to [`121a72072bdd650713b7950f142608e42efd844e`][vergleich], not to `main` or Nightly.
+The profile under [`internal/compatibility`](../internal/compatibility) describes source findings. The provider does not use it.
+`P` stands for `/api/v1/projects/{projectId}`.
 
-Scion hat `v0.4.0-preview.6` am 7. Dezember 2026 unverändert als `v0.4.0` veröffentlicht. Beide Git-Tags zeigen auf denselben Commit. Der [GitHub-Vergleich][stable-compare] meldet `identical`, null Commits und null geänderte Dateien. Damit bleiben Router, Handler, DTOs, Autorisierung, Experiment-Defaults und CEL v2 unverändert. Das gilt auch für das GitHub-PR-Label-Preset, den Senderfilter und den Trigger-CRUD. Der Wechsel zwischen beiden Tags erfordert weder eine Provider-Codeänderung noch eine Terraform-State-Migration. [Release Notes][stable-notes]
+<a name="prüfung-der-stable-version"></a>
 
-Das veröffentlichte Linux/amd64-Archiv stimmt mit dem SHA-256-Digest des [Release-Assets][stable-release] überein. `go version -m` weist den erwarteten Scion-Commit, `vcs.modified=false` und den Versionswert `v0.4.0` aus. Die Versionskennung kann den automatisch erkannten [Update-Kanal][version-channel] und den [Standard-Tag für Agent-Images][version-image] ändern. Sie ändert nicht den API-Vertrag des Providers.
+## Stable release verification
 
-Im offiziellen Quellarchiv für `v0.4.0` bestanden die Go-Tests in `pkg/hub/trigger/github`, `pkg/triggerrule` und `pkg/hub/authzop`. Diese Tests prüfen unter anderem GitHub-Presets, CEL-Regeln und die Zuordnung von Routen zu Autorisierungsoperationen. Der Build-Nachweis gilt für das geprüfte Artefakt. Ein konkreter Hub erfordert eine separate Live-Abnahme.
+On December 7, 2026, Scion published `v0.4.0-preview.6` unchanged as `v0.4.0`. Both Git tags point to the same commit. The [GitHub comparison][stable-compare] reports `identical`, zero commits, and zero changed files. Routes, handlers, DTOs, authorization, experiment defaults, and CEL v2 are unchanged, including the GitHub PR label preset, sender filter, and trigger CRUD. Switching tags requires no provider code change or Terraform state migration. See the [release notes][stable-notes].
 
-## Vergleich der API-Verträge
+The published Linux/amd64 archive matches the SHA-256 digest of [Release-Assets][stable-release]. `go version -m` shows the expected Scion commit, `vcs.modified=false` and the version value `v0.4.0`. The version identifier can change the automatically recognized [Updater channel][version-channel] and the [Default agent image tag][version-image]. It does not change the API contract of the provider.
 
-| Vertrag | Baseline | Vergleichscommit |
-|---|---|---|
-| CEL-Umgebung | [v2][cel2]: `event` und `trigger` sind `map(string, dyn)`. | [v3][cel3]: `event` ist `trigger.Event`; `trigger` bleibt dynamisch. `event.attributes` und `event.lists` bleiben Maps mit typisierten Werten. |
-| Preset-Gate | Liste und Compile benötigen `hub.triggers` und `hub.github_triggers`. Sonst `404 route not found` für angemeldete Aufrufer. [Router][preset2] · [Gate][preset2-gate] | Mindestens eine Preset-Quelle muss ihr Gate erfüllen. Sind alle geschlossen, bleibt es bei `404`. Ist nur Jira offen, gibt `GET …?source=github` `200 []` und GitHub-Compile `400` mit `unknown_preset` im Feldfehler zurück. Compile akzeptiert optional `project_id` und prüft dann den Projektzugriff. [Gate][preset3-gate] · [Handler][preset3] · [Jira-Test][preset-test] |
-| Chat-Quelle | Kein Trigger-Quelltyp `chat`. Bereits registrierte Kommunikationsrouten sind kein Beleg dafür. | `hub.triggers` und `hub.chat_triggers`; Gesprächsbindung und Quellautorisierung bleiben erforderlich. Typisierte `event.message`, `event.actor` und `event.target` stammen aus projizierten Chat-Fakten. [Quelle][chat] · [Aktivierung][activation3] |
-| `includeAgentMessages` | Kein Feld im Trigger-DTO. | Bool bei Create; `*bool` bei PATCH (`false` explizit, fehlend unverändert); Readback lässt `false` weg. Vor CEL schließt der Chat-Filter standardmäßig alle Ursprünge außer `user` und `bridge` aus, auch leere und unbekannte. [DTO][agent-messages] · [PATCH][agent-messages-patch] · [Readback][agent-messages-response] · [Filter][agent-messages-filter] |
-| `message.offline: "start"` | Nur `skip` und `queue`; `start` wird als `400 invalid_value` abgelehnt. [Validierung][offline2] | `start` verlangt ein literales `template` und lehnt `queueTtlSeconds` ungleich `0` ab. Der Trigger-Fallback kann bei fehlendem, gelöschtem oder gestopptem Ziel dispatchen. Laufende Ziele erhalten die normale Nachricht; suspendierte Ziele folgen weiterhin dem Wake-Vertrag. Quell- und Dispatch-Rechte zusätzlich prüfen. [Validierung][offline3] · [Ausführung][offline-action] · [Tests][offline-oracle] |
-| Jira-Integration (O03) | Hub-Site, Servicekonten und Link-Übersicht unter `/api/v1/jira`; Projektlink, Bindungen und Verify unter `P/jira`. Gate: `hub.jira_integration`. [Hub-Router][admin2] · [Projekt-Router][jira-project2] | Dieselben Verwaltungsrouten und dasselbe Gate. [Hub-Router][jira-admin3] · [Projekt-Router][jira-project3] |
-| Jira-Trigger und -Ingress | Kein Quelltyp `jira`, keine Jira-Presets, keine Route `POST /api/v1/webhooks/jira`. [Quelltypen][source-types2] · [Ingress-Router][jira-no-ingress] | Trigger, Presets und Routing benötigen `hub.triggers`, `hub.jira_integration` und `hub.jira_triggers`. `POST /api/v1/webhooks/jira` ist separat mit dem Integrations-Gate registriert. Das Routing benötigt außerdem Projektlink, geprüfte Bindung und Projektfreigabe über `P/trigger-sources/jira`. [Quelle][jira] · [Ingress][jira-ingress] |
-| SCIM | `/api/v1/admin/scim/{config,tokens}` hinter `hub.scim_provisioning`; kein `/scim/v2/*`. [Router][admin2] | Zusätzlich Discovery (`ServiceProviderConfig`, `ResourceTypes`, `Schemas`) und `Users`/`Groups` unter `/scim/v2`. Experiment **und** Betriebskonfiguration müssen aktiv sein. Die Protokollrouten verlangen SCIM-Bearer statt Provider-Credential und liefern SCIM-Fehler. [Router][scim] · [Auth][scim-auth] |
-| App-Snapshots | Kein Snapshot-Handler. | `GET /api/v1/apps/snapshots/{digest}` hinter `project.applications` und `project.template_bundles`. Nur berechtigte Runtime-Broker lesen Manifest und Blob-Zugänge; der Handler ist kein allgemeiner Metadaten-Lookup. [Router][snapshot] · [Handler][app] |
-| `P/app` | Kein Projektpfad. | Dieselben App-Gates. `GET` verlangt eine Benutzeridentität und Projekt-Leserecht; ohne Bindung `200` mit `binding: null`. `upgrade`, `rollback`, `detach` und `sync` sind eigene Betriebsoperationen. [Handler][app] |
-| `P/workspace-migrations` | Kein Projektpfad. | Hinter `hub.workspace_migration`. Start per POST und `GET …/latest` verlangen Projekt-Update. Reincarnate und Admin-Resolve sind Betriebsoperationen. [Dispatcher][workspace-gate] · [Handler][workspace] |
-| `P/broadcast` | `POST` sendet Nachrichten an laufende Agents. Der Provider exponiert den Pfad nicht. [Handler][broadcast] | Der Projektpfad fehlt in der [Allowlist][projekt3]. Daraus folgt keine Aussage über andere Messaging-Routen. |
+In the official source archive for `v0.4.0`, the Go tests passed in `pkg/hub/trigger/github`, `pkg/triggerrule` and `pkg/hub/authzop`. These tests include GitHub presets, CEL rules and the assignment of routes to authorization operations. The build proof applies to the tested artifact. A specific hub requires a separate live acceptance.
 
-## Jira: Verwaltungsfläche und Trigger getrennt
+<a name="vergleich-der-api-verträge"></a>
 
-Die Baseline meldet bereits `webhook_url` und `webhooks_enabled` und registriert eine Route zur Secret-Rotation. Diese Verwaltungsfunktionen belegen keinen Ingress. Der Router enthält keinen Handler für die gemeldete Jira-Webhook-URL. [`JiraConfigResponse` und URL-Bildung][jira-config2] · [Hub-Router][admin2]
+## API contract comparison
 
-Die [O03-Registrierung][o03-registration] bei Provider-Commit `cf70b34a4b8166785be83511e73793753f1ab058` umfasst vier Ressourcen, vier Datenquellen und zwei Verify-Actions für die Verwaltungsfläche. Das Feld `webhooks_enabled` der Site-Ressource speichert nur den Konfigurationswert. Es schaltet in der Baseline keinen Ingress oder Jira-Trigger frei. [O03-Schema][o03-config]
+| Contract | Baseline | Comparison commit |
+| --- | --- | --- |
+| CEL environment | [v2][cel2]: `event` and `trigger` are `map(string, dyn)`. | [v3][cel3]: `event` is `trigger.Event`; `trigger` remains dynamic. `event.attributes` and `event.lists` remain maps with typed values. |
+| Preset gate | List and compile require `hub.triggers` and `hub.github_triggers`. Otherwise, authenticated callers receive `404 route not found`. [Router][preset2] · [Gate][preset2-gate] | At least one preset source must pass its gate. If all are closed, the response remains `404`. If only Jira is enabled, `GET …?source=github` returns `200 []`, and GitHub compile returns `400` with the field error `unknown_preset`. Compile accepts `project_id` and checks project access. [Gate][preset3-gate] · [Handler][preset3] · [Jira test][preset-test] |
+| Chat source | No trigger source type `chat`. Already registered communication routes are no proof of this. | `hub.triggers` and `hub.chat_triggers`; Discussion binding and source authorization remain necessary. Typed `event.message`, `event.actor` and `event.target` are from projected chat facts. [Source][chat] · [Activation][activation3] |
+| `includeAgentMessages` | No field in the trigger DTO. | Boolean on create; `*bool` on PATCH (`false` is explicit, omission leaves it unchanged); readback omits `false`. Before CEL evaluation, the default chat filter excludes all origins except `user` and `bridge`, including empty and unknown origins. [DTO][agent-messages] · [PATCH][agent-messages-patch] · [Readback][agent-messages-response] · [Filter][agent-messages-filter] |
+| `message.offline: "start"` | Only `skip` and `queue`; `start` is rejected as `400 invalid_value`. [Validation][offline2] | `start` demands a literal `template` and rejects `queueTtlSeconds` unequal `0`. The trigger fallback can dispatch when the target is missing, deleted or stopped. Ongoing targets receive the normal message; suspended targets continue to follow the wake contract. Examine source and dispatch rights additionally. [Validation][offline3] · [Implementation][offline-action] · [Tests][offline-oracle] |
+| Jira integration (O03) | Hub site, service accounts and link overview at `/api/v1/jira`; project link, bindings and Verify at `P/jira`. Gate: `hub.jira_integration`. [Hub router][admin2] · [Project router][jira-project2] | Same administrative routes and the same gate. [Hub router][jira-admin3] · [Project router][jira-project3] |
+| Jira triggers and ingress | No source type `jira`, Jira presets, or `POST /api/v1/webhooks/jira` route. [Source types][source-types2] · [Ingress router][jira-no-ingress] | Triggers, presets, and routing require `hub.triggers`, `hub.jira_integration`, and `hub.jira_triggers`. `POST /api/v1/webhooks/jira` registers separately under the integration gate. Routing also requires a project link, a verified binding, and project approval through `P/trigger-sources/jira`. [Source][jira] · [Ingress][jira-ingress] |
+| SCIM | `/api/v1/admin/scim/{config,tokens}` behind `hub.scim_provisioning`; no `/scim/v2/*`. [Router][admin2] | Adds discovery (`ServiceProviderConfig`, `ResourceTypes`, `Schemas`) and `Users` / `Groups` under `/scim/v2`. Both the experiment and the operational configuration must be active. Protocol routes require SCIM bearer credentials and return SCIM errors. [Router][scim] · [Auth][scim-auth] |
+| App snapshots | No snapshot handler. | `GET /api/v1/apps/snapshots/{digest}` requires `project.applications` and `project.template_bundles`. Only authorized runtime brokers can read the manifest and blob access details. This is not a general metadata lookup. [Router][snapshot] · [Handler][app] |
+| `P/app` | No project path. | Same app gates. `GET` requires a user identity and project read permissions; without binding `200` with `binding: null`. `upgrade`, `rollback`, `detach` and `sync` are their own operations. [Handler][app] |
+| `P/workspace-migrations` | No project path. | Behind `hub.workspace_migration` Start by POST and `GET …/latest` request project update. Reincarnate and Admin-Resolve are operational operations. [Dispatcher][workspace-gate] · [Handler][workspace] |
+| `P/broadcast` | `POST` sends messages to ongoing agents. The provider does not expose the path. [Handler][broadcast] | The project path is missing in the [Allowlist][projekt3]. This does not lead to any statement about other messaging routes. |
 
-Im Vergleichscommit kann Compile für `jira.asa_mentioned` eine fehlende `account_id` aus dem Projektlink ermitteln. Dazu muss `project_id` ein Projekt benennen, für das der Aufrufer Leserechte hat. Ohne auflösbaren Link beziehungsweise Servicekonto folgen die Feldfehler `jira_not_linked` oder `jira_asa_unavailable`. Der Resolver ändert keine gespeicherte Triggerdefinition; nach einem Kontowechsel muss der Betreiber die bestehende Regel prüfen. [Jira-Resolver][jira-resolver]
+<a name="jira-verwaltungsfläche-und-trigger-getrennt"></a>
 
-Reproduzierbarer Quellvergleich mit den unten beschriebenen lokalen Scion-Quellbäumen: Die Suche nach Quelltyp, Gate und **Routerregistrierung** ergibt keine Treffer in der Baseline (Exitcode `1`), aber Treffer im Vergleich (Exitcode `0`). Ein bloßer URL-String im Konfigurationshandler zählt dabei nicht.
+## Jira: Administration and triggers are separate
+
+The baseline already reports `webhook_url` and `webhooks_enabled` and registers a route to the Secret rotation. These administrative functions do not prove any ingress. The router does not contain a handler for the reported Jira webhook URL. [`JiraConfigResponse` and URL formation][jira-config2] · [Hub router][admin2]
+
+The [O03 Registration][o03-registration] for Provider-Commit `cf70b34a4b8166785be83511e73793753f1ab058` includes four resources, four data sources and two Verify actions for the management area. The `webhooks_enabled` field of the site resource stores only the configuration value. It does not unlock an Ingress or Jira trigger in the baseline. [O03 Schema][o03-config]
+
+In the Comparison commit, Compile for `jira.asa_mentioned` can identify a missing `account_id` from the project link. To do this, `project_id` must name a project for which the caller has read permissions. Without a resolvable link or service account, the field errors `jira_not_linked` or `jira_asa_unavailable` follow. The resolver does not change any stored trigger definition; after a change of account, the operator must check the existing rule. [Jira resolver][jira-resolver]
+
+Reproducible source comparison with the local Scion source trees described below: The search by source type, gate and **router registration** does not yield any hits in the baseline (exit code `1`), but hits in comparison (exitcode `0`). A mere URL string in the configuration handler does not count.
 
 ```sh
 pattern='HandleFunc\("/api/v1/webhooks/jira"|TriggerSourceKindJira|registerJiraTriggerSource|const JiraTriggers'
@@ -51,58 +59,68 @@ done
 git grep -n 'jira.New' cf70b34a4b8166785be83511e73793753f1ab058 -- internal/provider/registrations.go
 ```
 
-## CEL-Goldens
+<a name="cel-goldens"></a>
 
-Dieselben synthetischen Ereignisse und Ausdrücke laufen gegen beide originalen Scion-Regel-Engines.
-Die PR-Label- und Absenderregeln verhalten sich gleich. Fehlende Sender-ID mit Presence-Guard bleibt ein Nichttreffer.
-Index, `in`, `size` und Comprehensions direkt auf `event` funktionieren in v2, scheitern in v3 beim Kompilieren.
-`event.recipient.kind` scheitert in v2 erst bei der Auswertung, in v3 bereits beim Kompilieren.
-Ein fehlender Schlüssel in `event.attributes` ohne Guard bleibt in beiden Versionen ein Auswertungsfehler.
-Ein JSON-Array zählt in v2 als vorhandener `payload`, in v3 nicht; ein JSON-Objekt bleibt verfügbar.
-Nur v3 projiziert `event.source.name` aus dem nichtleeren `endpoint_name` und hydratisiert typisierte Chat-Fakten.
-Beim Schreiben meldet der Hub CEL-Kompilierfehler als `400 invalid_rule`; v3 kann einen `path` im Fehlerdetail liefern. [Aktivierung v2][activation2] · [Aktivierung v3][activation3] · [Fehlerdetail][rule-error] · [PR-Preset][pr-label]
+## CEL golden tests
 
-## Erkennung und Freigabegrenze
+The same synthetic events and expressions run against both original Scion rule engines.
+The PR label and sender rules behave the same. A rule with a presence guard does not match a missing sender ID.
+Index, `in`, `size` and comprehensions directly on `event` work in v2, fail in v3 when compiling.
+`event.recipient.kind` fails in v2 only when evaluating, in v3 already when compiling.
+A missing key in `event.attributes` without Guard remains an evaluation error in both versions.
+A JSON array counts in v2 as an existing `payload`, not in v3; a JSON object remains available.
+Only v3 projects `event.source.name` from the non-empty `endpoint_name` and hydrates typed chat facts.
+When writing, the Hub reports CEL compilation error as `400 invalid_rule`; v3 can provide a `path` in the error detail. [Activation v2][activation2] · [Activation v3][activation3] · [Fault detail][rule-error] · [PR-Preset][pr-label]
 
-Falls erreichbar, liefert der geschützte `GET /api/v1/admin/maintenance/update-status` in beiden Pins `current.commit`. Der Wert kann `unknown` sein; auch ein gemeldeter Commit ist keine Deployment-Attestierung. Der Provider fordert dafür keine zusätzlichen Adminrechte an. Ohne belastbare Build-ID muss der Betreiber den tatsächlich ausgerollten Commit für alle Hub-Replikate anhand von Image-Digest und Build- oder Deployment-Nachweis bestätigen. Fehlt diese Zuordnung, bleibt der Build unbekannt. [Update-Status Baseline][build2] · [Update-Status Vergleich][build3] · [Commit-Fallback][commit]
+<a name="erkennung-und-freigabegrenze"></a>
 
-`/api/v1`, Health, ein Dialekt `cel` und ein einzelner erfolgreicher Request identifizieren keinen Build. `GET P/triggers/dialects` meldet die Zulassung, nicht die CEL-Version. `GET /api/v1/experiments` meldet die freigegebene Gate-Sicht des Aufrufers; diese ersetzt weder die Credential-Klasse noch den Projektzugriff. Unvollständige Sicht oder ein mehrdeutiges `404` erlauben keine Mutation oder State-Entfernung. Das Offline-Profil führt keine Requests aus und erteilt auch für bekannte Pins keine Freigabe. [Dialekt-DTO][dialects] · [Experiment-Sicht][experiments] · [Capability-Modell](provider-spec.md#gemeinsamer-provider-vertrag)
+## Detection and release boundary
 
-## Finaler Trigger-Vertrag
+If reachable, the protected `GET /api/v1/admin/maintenance/update-status` delivers in both pins `current.commit`. The value can be `unknown`; even a reported commit is not a deployment attestation. The provider does not request any additional admin rights for this. Without a robust build ID, the operator must confirm the actual rolled-out commit for all hub replicas using image digest and build or deployment proof. If this assignment is missing, the build remains unknown. [Update-Status Baseline][build2] · [Update status comparison][build3] · [Commit fallback][commit]
 
-Geprüfter Provider-Stand: `39ea714d1e82eb6270b6fa70b3247b934e4b9d54` nach G06 (`25d3eef`, `e303333`) und O03 (`cbeec0f`, `cf70b34`).
+`/api/v1`, Health, a dialect `cel` and a single successful request do not identify a build. `GET P/triggers/dialects` reports the approval, not the CEL version. `GET /api/v1/experiments` reports the released gate view of the caller; this does not replace the credential class or project access. Incomplete vision or an ambiguous `404` do not allow mutation or state removal. The offline profile does not execute requests and does not release for known pins. [Dialect DTO][dialects] · [Experimental view][experiments] · [Capability model](provider-spec.md#common-provider-contract)
 
-- **Schema und State:** `scion_trigger` bleibt bei Schema-Version `0`. G06 ergänzt die geordnete Aktionsliste um `message`, `github.comment` und `exec` sowie zusätzliche Felder für `dispatch_agent`. G06 erweitert auch den Subject-Vertrag und ergänzt Benachrichtigungen. Der Framework-Roundtrip liest den synthetischen State aus dem Schema vor `e303333` auch danach ohne eigenen Upgrader. Er erhält Projekt- und Trigger-ID, Regel- und Aktionsreihenfolge, typisierte Preset-Form, Pause und Revision. Fehlende neue Felder erzeugen dabei weder eine Policy noch eine Agent-Zuordnung. Das belegt die getestete Form von State v0, keine Migration zu einem künftigen v3-Provider-Schema. [Schema][provider-schema] · [State-Fixture](../internal/compatibility/testdata/trigger-state-v0.json)
-- **Import und Readback:** Beide Hub-Pins geben für gültige alte skalare Speichereinträge `match.rules` und `actions` als kanonische Listen aus. Einzelspiegelungen sind kein Ersatz für diese Listen. Der Provider importiert `projektUUID/triggerUUID` mit einem Item-GET und bindet bei verifizierbarer Identität den Scope über `GET /auth/me`. Projekt und Trigger müssen übereinstimmen, der numerische ETag muss zu `authorizationRevision` passen. Der Offline-Vertrag erhält Pause, Form und G06-Aktionsreihenfolge. Unveränderte Konfiguration ergibt auf der kanonischen Fixture einen leeren Protokollplan. Readback nur mit Einzelspiegelungen, redigiertem Kommando, `includeAgentMessages`, `message.offline: "start"` oder Chat-/Jira-Quelle liefert Importfehler ohne übernommenen State. Der geprüfte Refresh mit `includeAgentMessages` meldet einen Fehler und erhält den bisherigen State. [DTO Baseline][read2] · [DTO Vergleich][read3] · [Provider-Import][provider-import]
-- **Schreibantworten:** v3 kann `warnings[]` bei erfolgreichem Create/PATCH zurückgeben, etwa `dyn_on_declared_object`; Item-GET lässt diese Warnungen weg. Der strikte Baseline-Decoder lehnt die zusätzliche Eigenschaft ab. Eine abgelehnte Schreibantwort bedeutet hier nicht, dass die Hub-Mutation unterblieb. Auch ein erfolgreicher Import der gemeinsamen Teilmenge rechtfertigt daher keine v3-Schreibfreigabe. [Warnung][write3-warnings] · [Provider-Decoder][provider-read]
-- **Compile:** `scion_trigger_preset` sendet nur `preset` und ein typisiertes `fields`-Objekt an `POST /api/v1/trigger-presets/compile`. Der Aufruf speichert keine Triggerdefinition. Beide gepinnten GitHub-Compiler liefern dieselben sechs Preset-IDs und bestehen ihre CEL-Goldens. Die Label-Fixture ist in beiden Quellbäumen identisch. Der Provider verlangt `200`, Typen, Regeln, Subject-Modus und Form v1 passend zur angefragten ID. Er exponiert keine `suggested_action(s)` und sendet kein `project_id`. Baseline-Compile lehnt `project_id` als unbekanntes JSON-Feld ab. Die Datenquelle prüft die Antwortform; die Ressource erlaubt nur `github` oder `webhook` und akzeptiert nur Baseline-GitHub-Formen. Ein kompiliertes Jira- oder Chat-Preset belegt keine verwaltbare Triggerdefinition. [Compile Baseline][compile2] · [Compile Vergleich][preset3] · [Provider-Compile][provider-compile] · [Provider-Validierung][provider-definition]
+<a name="finaler-trigger-vertrag"></a>
 
-## Migration und Go/No-Go
+## Final trigger contract
 
-**Go für den dokumentierten Offline-Vertrag der Baseline. No-Go für den Vergleichscommit als Standardprofil oder Schreibziel.** Ein unbekannter Build bleibt No-Go. Der lokale Nachweis ändert keine Registrierung, State-Version oder Berechtigung. Die Live-Abnahme bleibt ausgesetzt.
+Tested provider commit: `39ea714d1e82eb6270b6fa70b3247b934e4b9d54` after G06 (`25d3eef`, `e303333`) and O03 (`cbeec0f`, `cf70b34`).
 
-Für eine spätere Freigabe:
+- **Schema and State:** `scion_trigger` remains with Schema version `0`. G06 adds to the ordered action list `message`, `github.comment` and `exec` as well as additional fields for `dispatch_agent`. G06 also extends the subject contract and supplements notifications. The framework round trip reads the synthetic state from the schema before `e303333` even afterwards without its own upgrader. It receives project and trigger ID, rule and action order, typed preset form, pause and revision. Missing new fields generate neither a policy nor an agent assignment. This proves the tested form of State v0, no migration to a future v3 provider scheme. [Schema][provider-schema] · [State Fixture](../internal/compatibility/testdata/trigger-state-v0.json)
+- **Import and Readback:** Both Hub pins output canonical lists for valid old scalar memory entries `match.rules` and `actions`. Legacy singleton mirrors are not a substitute for these lists. The provider imports `projektUUID/triggerUUID` with an item GET and binds the scope via `GET /auth/me` if the identity is verifiable. Project and trigger must match, the numerical ETag must match `authorizationRevision`. The offline contract receives pause, form and G06 action order. Unchanged configuration results in an empty protocol plan on the canonical fixture. Readback only with legacy singleton mirrors, redacted command, `includeAgentMessages`, `message.offline: "start"` or chat / jira source delivers import error without adopted state. The checked refresh with `includeAgentMessages` reports an error and receives the previous state. [DTO Baseline][read2] · [DTO Comparison][read3] · [Provider-Import][provider-import]
+- **Write Answers:** v3 can return `warnings[]` upon successful Create/PATCH, such as `dyn_on_declared_object`; Item-GET omits these warnings. The strict baseline decoder rejects the additional ownership. A rejected write response here does not mean that the hub mutation was omitted. Even a successful import of the common subquantity therefore does not justify a v3 write release. [Warning][write3-warnings] · [Provider-Decoder][provider-read]
+- **Compile:**`scion_trigger_preset` only sends `preset` and a typed `fields` object to `POST /api/v1/trigger-presets/compile`. The call does not store a trigger definition. Both pinned GitHub compilers provide the same six preset IDs and pass their CEL goldens. The label fixture is identical in both source trees. The provider requires `200`, types, rules, subject mode and form v1 to match the requested ID. He does not expose any `suggested_action(s)` and does not send any `project_id`. Baseline compile rejects `project_id` as an unknown JSON field. The data source checks the response form; the resource only allows `github` or `webhook` and only accepts baseline-GitHub forms. A compiled jira or chat preset does not occupy a manageable trigger definition. [Compile Baseline][compile2] · [Compile Comparison][preset3] · [Provider-Compile][provider-compile] · [Provider Validation][provider-definition]
 
-1. Sichere den State und bestätige Hub-Build und Gates pro Umgebung. Behalte Provider-Adresse, Hub-Namespace, Projekt- und Trigger-UUID bei. Leite weder Besitz noch fehlende Objekte aus einem mehrdeutigen `404` ab.
-2. Teile vorhandene Definitionen nach dem kanonischen Item-GET ein. Übernimm nur vollständig lesbare Trigger. Vergleiche Pause, Revision, Form, Subject, Benachrichtigung, Regel- und Aktionsreihenfolge sowie deklarierte und beobachtete Rollen. Entferne keine Vergleichsfelder, um einen Import zu erzwingen. Halte redigierte `exec`-Definitionen und nicht abbildbare Vergleichsdefinitionen von Apply fern.
-3. Kompiliere Match- und Subject-CEL mit der Ziel-Engine und vergleiche die Auswertung mit v2. Entscheide über Abweichungen ausdrücklich; schreibe CEL nicht automatisch um. Kompiliere Presets im Zielkontext neu und prüfe Form und Regeln getrennt. Nur bei passenden Kriterien darf die gespeicherte Form ohne erneute Deklaration erhalten bleiben.
-4. Verlange vor einem Profilwechsel verlustfreien Readback, einen getesteten Schreibantwortvertrag für den Ziel-Pin und einen leeren Folgeplan für unveränderte Altdefinitionen. Falls sich das State-Schema ändert, teste einen versionierten Upgrader mit einer Fixture aus der Altversion. Unbekannte oder redigierte Inhalte dürfen keinen State ersetzen. Wenn die Auswertung einer Schreibantwort fehlschlägt, kläre die Änderung über den kanonischen Readback und die Revision, bevor ein weiterer Write erfolgt.
+<a name="migration-und-gono-go"></a>
 
-Die Jira-Administration der Baseline bleibt getrennt. Es gibt keinen Terraform-Import für den Jira-Ingress, das SCIM-Protokoll, Broker-Snapshots oder Workspace-Migrationen. [Importvertrag](provider-spec.md#schema-identit%C3%A4t-und-drift-von-scion_trigger) · [Plan U01](implementation-plan.md#abschluss)
+## Migration and go/no-go
 
-## Offline-Prüfung
+**Go for the documented offline contract of the baseline. No-Go for the comparison commit as a default profile or write target.** An unknown build remains No-Go. The local proof does not change any registration, state version or permission. Live acceptance remains suspended.
 
-`GOMAXPROCS=2 go test -p 1 ./internal/compatibility` prüft Profil und exakte Pin-Auswahl. Für den CEL-Vergleich werden beide unveränderten Scion-Quellbäume, Go 1.26.11 und ein vorbereiteter Go-Modulcache benötigt. Prüfe die Quell-Pins über `git rev-parse HEAD` oder `git get-tar-commit-id` beim entpackten Git-Tar-Stream. Die vertiefte Prüfung bindet dieselbe lokale Testdatei per Go-Overlay ein und verändert die Quellbäume nicht:
+For later release:
+
+1. Secure the state and confirm hub build and gates per environment. Maintain provider address, hub namespace, project and trigger UUID. Infer neither possession nor missing objects from an ambiguous `404`.
+2. Share existing definitions after the canonical Item-GET. Take only fully readable triggers. Compare pause, revision, form, subject, notification, rule and action order as well as declared and observed roles. Do not remove comparison fields to force an import. Keep redacted `exec` definitions and non-representable comparison definitions away from Apply.
+3. Compile match and subject CEL with the target engine and compare the evaluation with v2. Decide on deviations explicitly; do not automatically rewrite CEL. Recompile presets in the target context and check form and rules separately. Only with suitable criteria may the stored form be preserved without renewed declaration.
+4. Before a profile change, ask for lossless readback, a tested write-response contract for the target pin and an empty follow-up plan for unchanged old definitions. If the state schema changes, test a versioned upgrader with a fixture from the old version. Unknown or redacted content must not replace a state. If the evaluation of a write response fails, clarify the change about the canonical readback and revision before another write takes place.
+
+The Jira administration of the baseline remains separate. There is no Terraform import for the Jira Ingress, SCIM protocol, broker snapshots or workspace migrations. [Import Contracts](provider-spec.md#schema-identity-and-drift-for-scion_trigger) · [Plan U01](implementation-plan.md#abschluss)
+
+<a name="offline-prüfung"></a>
+
+## Offline verification
+
+`GOMAXPROCS=2 go test -p 1 ./internal/compatibility` checks profile and exact commit selection. The CEL comparison requires both unchanged Scion source trees, Go 1.26.11, and a populated Go module cache. Verify the source commits with `git rev-parse HEAD` or `git get-tar-commit-id` on the Git archive stream. The comparison uses a Go overlay with the same local test file and leaves both source trees unchanged:
 
 ```sh
-SCION_U01_BASELINE_SOURCE=/pfad/zur/baseline \
-SCION_U01_COMPARISON_SOURCE=/pfad/zum/vergleich \
+SCION_U01_BASELINE_SOURCE=/path/to/baseline \
+SCION_U01_COMPARISON_SOURCE=/path/to/comparison \
 GOMAXPROCS=2 go test -p 1 ./internal/compatibility -run '^TestCELGoldensAgainstPinnedScion$' -count=1
 ```
 
-Ohne beide Quellbäume findet kein CEL-Vergleich statt. Die Vertiefung benutzt keinen Hub und keinen Zugangsschlüssel; sie prüft keinen Trigger-Fire.
+Without both source trees, the CEL comparison does not run. It uses no Hub or credentials and does not verify a trigger fire.
 
-Die abschließenden Schema-, State-, Import- und Compile-Tests verwenden Archive der gepinnten Provider-Commits. Die synthetische Antwort kommt vom lokalen TLS-Fixture; weder Terraform CLI noch ein Hub wird ausgeführt. Die Testdatei bleibt im Kompatibilitätsmodul.
+The final schema, state, import and compile tests use archives of pinned provider commits. The synthetic response comes from the local TLS fixture; neither Terraform CLI nor a hub is executed. The test file remains in the compatibility module.
 
 ```sh
 set -eu
@@ -124,7 +142,7 @@ for pin in 25d3eefb1f9b9f9b42f4f24913d8869dbaee20bf 39ea714d1e82eb6270b6fa70b324
 ); done
 ```
 
-In jedem verifizierten Scion-Quellbaum prüfen die Originaltests die GitHub-Compiler. Im Vergleichsbaum kommt der Jira-Compiler hinzu:
+In each verified Scion source tree, the original tests test the GitHub compilers. In the comparison tree, the Jira compiler is added:
 
 ```sh
 export GOMAXPROCS=2 GOPROXY=off GOTOOLCHAIN=local

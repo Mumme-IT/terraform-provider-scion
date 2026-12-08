@@ -1,64 +1,70 @@
-# T07: Lesender Nachweis einer GitHub-Delivery
+<a name="t07-lesender-nachweis-einer-github-delivery"></a>
 
-Dieses Werkzeug prüft den positiven Fall und die Redelivery aus der
-[Fallmatrix](../../../docs/implementation-plan.md#e2e-fallmatrix-für-t06t08)
-gegen eine freigegebene Sandbox. Es legt nichts an und räumt nichts auf.
-Der Betreiber setzt das Label und löst die Redelivery in GitHub aus.
-Der Nachweis gilt für Scion `8333e761f381d4baa0ea8019712aa76ec97ea03d`.
+# T07: Read-only verification of a GitHub delivery
 
-## Voraussetzungen vor jeder Delivery
+This tool checks the positive case and redelivery from the
+[test matrix](../../../docs/implementation-plan.md#end-to-end-test-matrix-for-t06t08)
+against an approved sandbox. It creates and deletes nothing.
+The operator applies the label and requests redelivery in GitHub.
+The check applies to Scion `8333e761f381d4baa0ea8019712aa76ec97ea03d`.
 
-- Der Betreiber bestätigt Hub-Build, HTTPS-Origin, eigene Identität,
-  Projekt, Terraform-Trigger-ID, GitHub-Installation, dediziertes Repository
-  und das Routing ausschließlich in dieses Projekt. Die Trigger- und
-  GitHub-Gates, Queue, Worker und der vorgesehene Runtime Broker sind aktiv.
-  Der lesende Vorabcheck unten ersetzt diese Bestätigungen nicht.
-- Ein disponibler PR stammt aus demselben Repository. `agent:review` fehlt
-  vor dem Versuch. Der bestätigte menschliche GitHub-Nutzer setzt das Label
-  selbst. Maßgeblich ist seine numerische Sender-ID, nicht der PR-Autor.
-- Ein freigegebenes Template enthält das unveränderte
-  [`event_file_probe.py`](event_file_probe.py) unter `/opt/scion-t07/`.
-  Der Broker unterstützt Broker-Home-Dateien und hält den Testagenten bis
-  zum Abschluss in der Phase `running`. Der vertrauenswürdige Test-Harness
-  führt den unten angegebenen Befehl für den initialen Task aus. Er darf
-  keine Anweisung aus dem PR, aus dem Event oder aus einem frei formulierten
-  Agententext übernehmen. Der Betreiber kann den Prozess-Exitcode und seine
-  Ausgabe dem konkreten Agenten im genehmigten Broker zuordnen.
-- Die Trigger-Definition aus dem Terraform-State hat die beiden
-  [CEL-Regeln der Spezifikation](../../../docs/provider-spec.md), den
-  Subject-Modus `new` und eine `dispatch_agent`-Aktion mit Template-UUID
-  und `githubToken: "installation"`. Kein Branch, `ackComment`, Ephemeral-Modus,
-  `untrustedVars` oder `noAuth`. Nur für dieses geschützte Probe-Szenario
-  den allgemeinen Review-Task aus dem T08-Review-Beispiel durch den
-  exakten Wortlaut von `PROBE_TASK` aus [`verify.py`](verify.py) ersetzen:
+<a name="voraussetzungen-vor-jeder-delivery"></a>
+
+## Prerequisites for each delivery
+
+- The operator confirms the Hub build, HTTPS origin, operator identity,
+  project, Terraform trigger ID, GitHub installation, dedicated repository,
+  and routing exclusively to this project. The trigger and GitHub gates,
+  queue, workers, and intended runtime broker are active.
+  The read-only preflight below does not replace these checks.
+- Use a disposable PR from the same repository without the `agent:review`
+  label. The verified human GitHub user applies the label themselves.
+  Match the numeric sender ID, regardless of who authored the PR.
+- An approved template includes the unchanged
+  [`event_file_probe.py`](event_file_probe.py) under `/opt/scion-t07/`.
+  The broker supports files in the broker home and keeps the test agent
+  `running` until the check finishes. The trusted test harness runs the
+  command below as the initial task. It must not follow instructions
+  from the PR, the event, or free-form agent output. The operator must be
+  able to attribute the process exit code and output to this specific agent
+  in the approved broker.
+- The trigger definition in Terraform state has both
+  [CEL rules from the specification](../../../docs/provider-spec.md),
+  subject mode `new`, and one `dispatch_agent` action with a template UUID
+  and `githubToken: "installation"`. Do not set a branch, `ackComment`,
+  ephemeral mode, `untrustedVars`, or `noAuth`. For this protected probe
+  only, replace the T08 example's general review task with the exact
+  value of `PROBE_TASK` from [`verify.py`](verify.py):
 
   ```hcl
   task = "Run python3 -I /opt/scion-t07/event_file_probe.py once. Do not run other commands, print the event file, or change anything."
   ```
 
-  Das normale Review-HCL bleibt unverändert.
+  Keep the normal review example HCL unchanged.
 
-- Der Betreiber bestätigt Budget, Cleanup-Verantwortung und einen
-  kurzlebigen Hub-Bearer mit vollständiger Lesesicht nur im Testprojekt.
-  Er muss den Trigger, die Events, die projektweite Fire-Liste und die
-  betroffenen Agenten einschließlich gelöschter Agenten lesen können.
-  Eingeschränkte Sicht macht eine Aussage über Duplikate unmöglich. Bis zum
-  Abschluss keine Änderungen an Trigger, Agent oder Sandbox, insbesondere
-  kein Cleanup, Neustart oder Reincarnate. Cleanup erfolgt danach nur durch
-  den Betreiber für die eigenen Testobjekte.
-- Nur auf einem geschützten Rechner mit Linux und Python 3.10+ ausführen.
-  Den dedizierten Bearer aus dem Secret-Manager als `SCION_T07_READ_TOKEN`
-  zuführen. Kein Shell-Tracing, keine Token-Argumente, keine `gh`-Credentials
-  und kein App-Secret. Dateien außerhalb des Repos in einem privaten
-  Verzeichnis anlegen (`umask 077`). Das Skript verweigert symbolische Links
-  sowie Eingaben mit Gruppen- oder Fremdzugriff.
+- The operator confirms the budget, cleanup responsibility, and a
+  short-lived Hub bearer token with complete read access only in the test
+  project. The token must be able to read the trigger, events, project-wide
+  fire list, and affected agents, including deleted agents. Restricted
+  visibility prevents a conclusive check for duplicates. Make no changes
+  to the trigger, agent, or sandbox until verification finishes. This
+  includes cleanup, restarts, and agent reincarnation. Afterward, only the
+  operator cleans up their own test objects.
+- Run this only on a protected Linux computer with Python 3.10 or later.
+  Supply the dedicated bearer token from the secret manager as
+  `SCION_T07_READ_TOKEN`. Do not use shell tracing, token arguments,
+  `gh` credentials, or an App secret. Create the files in a private
+  directory outside the repository (`umask 077`). The script rejects
+  symbolic links and inputs that other users or groups can access.
 
-## Ablauf
+<a name="ablauf"></a>
 
-1. Vor dem Labeln die Unix-Rechnerzeit mit dem Hub synchronisieren und eine
-   private `scope.json` erstellen. Die UUIDs stammen aus dem bestätigten
-   Scope. Den UTC-Zeitstempel **vor** der Delivery setzen. Das Repository
-   muss in Kleinbuchstaben angegeben sein.
+## Procedure
+
+1. Before applying the label, synchronize the Unix clock with the Hub
+   and create a private `scope.json`. Use UUIDs from the verified scope.
+   Record the UTC timestamp **before** the delivery. Write the repository
+   name in lowercase.
 
    ```json
    {
@@ -72,22 +78,22 @@ Der Nachweis gilt für Scion `8333e761f381d4baa0ea8019712aa76ec97ea03d`.
      "repository": "octo-org/octo-repo",
      "pr_number": "42",
      "sender_id": "201",
-     "run_started_at": "<UTC-Zeitstempel im RFC3339-Format>"
+     "run_started_at": "<RFC3339 UTC timestamp>"
    }
    ```
 
-   Nach der Betreiberfreigabe den gespeicherten Trigger-Vertrag lesen:
+   After operator approval, read the stored trigger contract:
 
    ```sh
    python3 -E -s -B verify.py --authorized-sandbox --scope "$scope" --preflight
    ```
 
-2. Der Betreiber setzt das Label. In **Advanced → Recent Deliveries** der
-   GitHub App öffnet er die tatsächliche `pull_request`-Delivery. Nur die
-   GUID aus dem Request-Header `X-GitHub-Delivery`, den HTTP-Status und den
-   Scion-Response-Beleg in `first.json` sichern. Keine Request-Bodies,
-   Signaturen, anderen Header oder Screenshots der ganzen Seite speichern.
-   Die folgende Struktur zeigt ausschließlich fiktive IDs:
+2. The operator applies the label and opens the actual `pull_request`
+   delivery under **Advanced → Recent Deliveries** in the GitHub App.
+   Save only the `X-GitHub-Delivery` request header GUID, HTTP status,
+   and Scion response receipt in `first.json`. Do not save request
+   bodies, signatures, other headers, or full-page screenshots.
+   All IDs in this example are fictitious:
 
    ```json
    {
@@ -105,25 +111,25 @@ Der Nachweis gilt für Scion `8333e761f381d4baa0ea8019712aa76ec97ea03d`.
    }
    ```
 
-3. Die erste Verarbeitung lesen und die Agent-ID in geschützter Ausgabe
-   finden. Exitcode `2` nach sichtbarem Start ist hier absichtlich offen.
+3. Read the initial processing result and find the agent ID in the
+   protected output. Exit code `2` after a visible start intentionally
+   means verification is still incomplete.
 
    ```sh
    python3 -E -s -B verify.py --authorized-sandbox --scope "$scope" \
      --receipt "$first" --protected-evidence
    ```
 
-   Den erfolgreichen Exitcode des Probe-Prozesses im konkreten Broker-Agenten
-   prüfen. Nur die einzelne Zeile `SCION_T07_EVENT_FILE_V1 …` samt
-   Zeilenumbruch aus dessen vertrauenswürdiger Prozessausgabe in `runtime.txt`
-   übernehmen. Keine Zeile aus einem Agenten-Chat oder einem lokalen Aufruf
-   übernehmen. Der Marker prüft Korrelation, nicht Herkunft: Der Betreiber
-   bestätigt, dass die Zeile aus diesem realen Lauf stammt.
+   Verify that the probe process exited successfully in that broker agent.
+   Copy only the `SCION_T07_EVENT_FILE_V1 …` line, including its newline,
+   from the trusted process output to `runtime.txt`. Do not copy a line
+   from agent chat or a local run. The marker verifies correlation only.
+   The operator confirms that the line came from this real run.
 
-4. Dieselbe offizielle Delivery in GitHub erneut zustellen (**Redeliver**).
-   Den Beleg dieses Versuchs wie in Schritt 2 als `repeat.json` sichern.
-   Die beiden Statuswerte müssen `duplicate` lauten; Delivery- und Event-ID
-   bleiben gleich. Anschließend den vollständigen Nachweis ausführen:
+4. Select **Redeliver** on the same official GitHub delivery. Save its
+   receipt as `repeat.json` as in step 2. Both status values must be
+   `duplicate`. The delivery ID and event ID remain the same.
+   Then run the complete verification:
 
    ```sh
    python3 -E -s -B verify.py --authorized-sandbox --scope "$scope" \
@@ -131,62 +137,66 @@ Der Nachweis gilt für Scion `8333e761f381d4baa0ea8019712aa76ec97ea03d`.
      --protected-evidence
    ```
 
-`--protected-evidence` nur bei geschützter Ausgabe verwenden. Es zeigt Build,
-Credential-Klasse, IDs und feste Statuswerte. Standardausgabe enthält sonst
-keine IDs. Antworten bleiben im Speicher. Rohpayloads, Header, Tasks,
-angeforderte URLs und Hub-Fehlertexte erscheinen nicht im Log.
+Use `--protected-evidence` only when the output is protected. It shows the
+build, credential class, IDs, and fixed status values. Standard output
+otherwise contains no IDs. Responses stay in memory. The log does not
+include raw payloads, headers, tasks, request URLs, or Hub error text.
 
-## Auswertung
+<a name="auswertung"></a>
 
-- `T07 POSITIVPFAD BESTANDEN`, Exitcode `0`: Das frische, verarbeitete Event entspricht
-  der offiziellen Delivery und dem erwarteten Label-Delta. Die vollständige
-  Fire-Liste für genau diese Trigger- und Event-ID enthält genau einen
-  terminalen `dispatch_agent` mit `status=fired`. Beide Agent-Referenzen
-  führen zum gestarteten Agenten im richtigen Projekt. Broker, Generation,
-  angewendetes Template, Installations-Token-Präferenz und Trigger-Labels
-  stimmen. Der Marker belegt die separat gelesene injizierte Datei.
-  Redelivery zeigt dasselbe Event, und die Agent-Liste für dieses Event
-  enthält weiterhin genau einen Eintrag. Geprüft wird die Token-Präferenz,
-  nicht der Besitz, Wert oder die Berechtigung eines Tokens im Container.
-- `T07 VORBEREITET`, Exitcode `0`: Nur der Vorabcheck war erfolgreich.
-- `T07 OFFEN` oder `T07 ÜBERSPRUNGEN`, Exitcode `2`: Redelivery oder
-  Event-Datei-Beleg fehlen, oder die Betreiberfreigabe wurde nicht gesetzt.
-- `T07 ABBRUCH`, Exitcode `1`: Ungültige Belege, Abweichung, verweigerte oder
-  unvollständige Sicht, Verbindungsfehler, nicht laufender Broker-Agent oder
-  Timeout. Alle Hub-Aufrufe bleiben projektbezogene HTTPS-GETs ohne
-  Weiterleitungen. Wartebudget inklusive aller Reads: standardmäßig
-  120 Sekunden, mit `--timeout` zwischen 1 und 300 Sekunden. Bei fehlender
-  Sicht auf Event oder Agent kann ein `404` auch durch Berechtigungen
-  entstehen. Auch bei `status=processed` kann ein Fire noch nicht terminal
-  sein. Bei einer vollständigen, leeren Fire-Liste oder einem nicht terminalen
-  Fire wartet der Prüfer nur bis zum Zeitlimit. Mehr als ein Fire führt zum
-  Abbruch. Ein Timeout belegt weder Erfolg noch Ablehnung.
+## Interpret the results
 
-Exitcode `0` ist weder eine T07- noch eine T08-Freigabe. Der Prüfer deckt
-nur Treffer, Redelivery und Event-Datei ab, nicht die gesamte T07-Fallmatrix.
-Die Negativfälle der Fallmatrix bleiben eigene Fälle. Andere Sender, falsche
-Deltas, Issues, Forks, Bots, Pause und Dispatch-Fehler brauchen nachgewiesenen
-Worker-Fortschritt und eigene Belege. Eine fehlende `sender_id` gehört in die
-isolierte, korrekt signierte T06-Fixture. Die Sandbox-Prüfung sendet keine
-Simulation, keinen synthetischen Webhook und keinen Probe-POST.
+- `T07 POSITIVPFAD BESTANDEN`, exit code `0`: The fresh, processed event
+  matches the official delivery and expected label change. The complete
+  fire list for this exact trigger and event contains one terminal
+  `dispatch_agent` with `status=fired`. Both agent references point to
+  the started agent in the correct project. The broker, generation,
+  applied template, installation token preference, and trigger labels
+  match. The marker verifies the injected file that the probe read.
+  Redelivery returns the same event, and its agent list still contains
+  exactly one entry. The check verifies the token preference only.
+  It does not verify token possession, value, or permissions in the container.
+- `T07 VORBEREITET`, exit code `0`: Only the preflight passed.
+- `T07 OFFEN` or `T07 ÜBERSPRUNGEN`, exit code `2`: Redelivery or event
+  file evidence is missing, or operator approval was not supplied.
+- `T07 ABBRUCH`, exit code `1`: Invalid evidence, a mismatch, denied or
+  incomplete visibility, connection failure, a broker agent that is not
+  running, or a timeout. All Hub calls are project-scoped HTTPS GET
+  requests without redirects. The wait budget includes all reads and
+  defaults to 120 seconds. Set `--timeout` to 1–300 seconds to override it.
+  Permissions can cause a `404` when the event or agent is not visible.
+  A fire can remain nonterminal even when the event has `status=processed`.
+  The verifier waits until the time limit if the complete fire list is
+  empty or contains a nonterminal fire. More than one fire fails the check.
+  A timeout proves neither success nor rejection.
 
-## Lokale Prüfung und Quelltrail
+Exit code `0` does not satisfy T07 or T08 acceptance. The verifier covers
+only a match, redelivery, and the event file. Test the negative cases
+separately. Different senders, wrong label changes, issues, forks, bots,
+pauses, and dispatch failures require evidence of worker progress and
+their own results. Test a missing `sender_id` in the isolated, correctly
+signed T06 fixture. The sandbox verifier sends no simulation, synthetic
+webhook, or probe POST.
+
+<a name="lokale-prüfung-und-quelltrail"></a>
+
+## Local checks and source references
 
 ```sh
 python3 -B -m unittest discover -s test/integration/sandbox -v
 ```
 
-Diese Prüfung verwendet HTTPS-Doubles und lokale Event-Dateien. Sie ist
-kein Nachweis über GitHub, Hub, Queue oder Broker.
+These checks use HTTPS test doubles and local event files. They do not
+verify GitHub, the Hub, the queue, or the broker.
 
-Im gepinnten Scion-Quellstand definieren `pkg/hub/trigger/source/route.go`
-und `pkg/hub/trigger/github/types.go` den Ingress-Beleg und die
-Delivery-Deduplizierung. `pkg/hub/handlers_trigger_events.go` und
-`pkg/hub/trigger_response.go` zeigen die projektbezogenen Reads und die
-Response-Felder. `pkg/hub/action_dispatch_agent.go`, `pkg/hub/trigger_dispatch.go`,
-`pkg/messaging/envelope.go` und `pkg/agent/run.go` zeigen Fire-Referenzen,
-Projektionsmarker und die Übergabe der Event-Datei. Das Agent-Readback und
-die angewendete Konfiguration folgen `pkg/hub/handlers_projects_core.go`,
-`pkg/hub/handlers_agents_core.go` und `pkg/store/models.go`.
-`pkg/hub/trigger/fire_retry_test.go` belegt ein verarbeitetes Event mit
-einem noch wartenden Fire.
+At the pinned Scion commit, `pkg/hub/trigger/source/route.go` and
+`pkg/hub/trigger/github/types.go` define the ingress receipt and delivery
+deduplication. `pkg/hub/handlers_trigger_events.go` and
+`pkg/hub/trigger_response.go` show the project-scoped reads and response
+fields. `pkg/hub/action_dispatch_agent.go`, `pkg/hub/trigger_dispatch.go`,
+`pkg/messaging/envelope.go`, and `pkg/agent/run.go` show fire references,
+the projection marker, and event file delivery. Agent readback and the
+applied configuration follow `pkg/hub/handlers_projects_core.go`,
+`pkg/hub/handlers_agents_core.go`, and `pkg/store/models.go`.
+`pkg/hub/trigger/fire_retry_test.go` demonstrates a processed event
+with a fire that is still pending.

@@ -29,10 +29,10 @@ provider "scion" {}
 
 Set `SCION_ENDPOINT` to the Hub's HTTPS base URL without `/api/v1`. Set `SCION_TOKEN` through a protected environment or your CI secret store. Do not put the token in Terraform configuration or `*.tfvars` files.
 
-Run `terraform init` and `terraform validate` in your Terraform working directory. To use a prerelease, pin `= 0.4.0-<full-provider-commit-sha>` instead. If that version is not available in the Registry, [install it from a local Terraform mirror](docs/releasing.md#testrelease-erstellen).
+Run `terraform init` and `terraform validate` in your Terraform working directory. To use a prerelease, pin `= 0.4.0-<full-provider-commit-sha>` instead. If that version is not available in the Registry, [install it from a local Terraform mirror](docs/releasing.md#create-a-test-release).
 
 ## Examples and documentation
 
 - [GitHub pull request label trigger](examples/github-pr-label/README.md): Start an agent when an allowed GitHub user adds a specific label. The example uses an existing project, GitHub App installation, and agent template.
 - [Provider overview](docs/index.md), [API compatibility](docs/compatibility.md), and [coverage matrix](docs/provider-coverage.md).
-- [Local checks](docs/provider-coverage.md#lokale-prüfung-und-pflege-der-matrix) and [release process](docs/releasing.md).
+- [Local checks](docs/provider-coverage.md#local-checks-and-matrix-maintenance) and [release process](docs/releasing.md).
