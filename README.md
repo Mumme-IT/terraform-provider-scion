@@ -1,16 +1,16 @@
-# Terraform Provider für Scion
+# Terraform Provider for Scion
 
-Der Provider `mumme-it/scion` verwaltet die Konfiguration eines [Scion Hub](https://github.com/GoogleCloudPlatform/scion) mit Terraform. Dazu gehören Projekte, GitHub-Trigger, Webhook-Endpunkte, Vorlagen und Zugriffsregeln. Die [Abdeckungsmatrix](docs/provider-coverage.md) zeigt, welche Funktionen als Ressourcen, Datenquellen oder Actions verfügbar sind.
+Use `mumme-it/scion` to manage [Scion Hub](https://github.com/GoogleCloudPlatform/scion) configuration with Terraform. The provider covers projects, GitHub triggers, webhook endpoints, templates, and access rules. See the [coverage matrix](docs/provider-coverage.md) for available resources, data sources, and actions.
 
-## Voraussetzungen
+## Requirements
 
-- Ein Scion Hub mit dem geprüften API-Vertrag von [Scion `v0.4.0`](https://github.com/GoogleCloudPlatform/scion/releases/tag/v0.4.0).
-- Terraform 1.11 oder neuer. Für Terraform Actions ist mindestens Terraform 1.14 erforderlich.
-- Ein Scion-Credential mit den nötigen Rechten für das Zielprojekt und die verwendeten Funktionen.
+- A Scion Hub that implements the verified API contract for [Scion `v0.4.0`](https://github.com/GoogleCloudPlatform/scion/releases/tag/v0.4.0).
+- Terraform 1.11 or later. Terraform actions require Terraform 1.14 or later.
+- A Scion credential with permissions for the target project and the features you use.
 
 ## Installation
 
-Wähle ein [GitHub-Release](https://github.com/Mumme-IT/terraform-provider-scion/releases) passend zur Scion-Version. Das Beispiel zeigt die Versionsbindung für das Stable-Release `0.4.0`, sobald es veröffentlicht ist.
+Choose a [provider release](https://github.com/Mumme-IT/terraform-provider-scion/releases) that matches your Scion version. The example pins stable `0.4.0` and works once that version is available in the Terraform Registry.
 
 ```hcl
 terraform {
@@ -27,12 +27,12 @@ terraform {
 provider "scion" {}
 ```
 
-Setze `SCION_ENDPOINT` auf die HTTPS-Basisadresse des Hub ohne `/api/v1`. Stelle `SCION_TOKEN` über eine geschützte Umgebung oder den Secret Store deiner CI bereit. Schreibe das Token nicht in Terraform-Dateien oder `*.tfvars`.
+Set `SCION_ENDPOINT` to the Hub's HTTPS base URL without `/api/v1`. Set `SCION_TOKEN` through a protected environment or your CI secret store. Do not put the token in Terraform configuration or `*.tfvars` files.
 
-Führe `terraform init` und `terraform validate` im Terraform-Arbeitsverzeichnis aus. Für ein Testrelease ersetze die Versionsbindung durch `= 0.4.0-<vollständiger-provider-commit-sha>`. Falls das Testrelease noch nicht in der Registry verfügbar ist, folge der [Anleitung für einen lokalen Terraform-Mirror](docs/releasing.md#testrelease-erstellen).
+Run `terraform init` and `terraform validate` in your Terraform working directory. To use a prerelease, pin `= 0.4.0-<full-provider-commit-sha>` instead. If that version is not available in the Registry, [install it from a local Terraform mirror](docs/releasing.md#testrelease-erstellen).
 
-## Beispiele und Dokumentation
+## Examples and documentation
 
-- [GitHub-Trigger für ein PR-Label](examples/github-pr-label/README.md): Startet einen Agenten, wenn ein freigegebener GitHub-Sender ein bestimmtes Label hinzufügt. Das Beispiel verwendet ein vorhandenes Projekt, eine GitHub-App-Installation und ein Agent-Template.
-- [Provider-Übersicht](docs/index.md), [API-Kompatibilität](docs/compatibility.md) und [Abdeckungsmatrix](docs/provider-coverage.md).
-- [Lokale Prüfungen](docs/provider-coverage.md#lokale-prüfung-und-pflege-der-matrix) und [Veröffentlichungsablauf](docs/releasing.md).
+- [GitHub pull request label trigger](examples/github-pr-label/README.md): Start an agent when an allowed GitHub user adds a specific label. The example uses an existing project, GitHub App installation, and agent template.
+- [Provider overview](docs/index.md), [API compatibility](docs/compatibility.md), and [coverage matrix](docs/provider-coverage.md).
+- [Local checks](docs/provider-coverage.md#lokale-prüfung-und-pflege-der-matrix) and [release process](docs/releasing.md).
