@@ -189,6 +189,8 @@ func (c *Client) Do(ctx context.Context, request Request, result any) (Response,
 	req.GetBody = nil // Do not make a submitted JSON body replayable.
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
+	// Compression proxies can replace the Hub's strong revision ETag with a weak variant.
+	req.Header.Set("Accept-Encoding", "identity")
 	if revision != nil {
 		req.Header.Set("If-Match", `"`+revision.UTC().Format(time.RFC3339Nano)+`"`)
 	}

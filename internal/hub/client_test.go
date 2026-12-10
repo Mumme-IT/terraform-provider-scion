@@ -17,6 +17,31 @@ import (
 	"github.com/Mumme-IT/scion-terraform-provider/internal/hub"
 )
 
+func TestTriggerRevisionThroughCompressingProxy(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		etag := `"1"`
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			etag = `W/"1-gz"`
+		}
+		w.Header().Set("ETag", etag)
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusCreated)
+		}
+		fmt.Fprint(w, `{}`)
+	}))
+	defer server.Close()
+	client := fixtureClient(t, server, "")
+	for _, method := range []string{http.MethodPost, http.MethodGet} {
+		response, err := client.Do(context.Background(), hub.Request{Method: method, Segments: []string{"triggers"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.ETag == nil || *response.ETag != 1 {
+			t.Errorf("%s: expected canonical revision 1", method)
+		}
+	}
+}
+
 func TestJSONRequest(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got, want := r.URL.EscapedPath(), "/scion/api/v1/items/%C3%A4%2Fname%3F%23%25"; got != want {
