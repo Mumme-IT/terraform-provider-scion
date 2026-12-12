@@ -113,12 +113,13 @@ func checkTargets(client hubClient, parent skill, number string, targets []uploa
 	var usesHub bool
 	for i, target := range targets {
 		origin, requestPath, ok := uploadOrigin(target.URL)
+		onHub := ok && strings.EqualFold(origin.Hostname(), base.Hostname()) && httpsPort(origin) == httpsPort(base)
 		_, expected := payloads[target.Path]
 		_, seen := verified[target.Path]
-		if !ok || !expected || seen || target.Method != http.MethodPut || !time.Now().Before(target.Expires) {
+		if !ok || (!onHub && origin.Scheme != "https") || !expected || seen ||
+			target.Method != http.MethodPut || !time.Now().Before(target.Expires) {
 			return nil, errors.New("the Hub returned an invalid, duplicate, or expired upload target")
 		}
-		onHub := strings.EqualFold(origin.Hostname(), base.Hostname()) && httpsPort(origin) == httpsPort(base)
 		var remote *signedupload.Target
 		if onHub {
 			route := "/skills/" + parent.ID + "/files/" + target.Path
@@ -144,15 +145,16 @@ func checkTargets(client hubClient, parent skill, number string, targets []uploa
 }
 
 func uploadOrigin(raw string) (*url.URL, string, bool) {
-	address, https := strings.CutPrefix(raw, "https://")
+	scheme, address, hasScheme := strings.Cut(raw, "://")
 	authority, rest, hasPath := strings.Cut(address, "/")
-	if !https || !hasPath {
+	if !hasScheme || !hasPath || (scheme != "https" && scheme != "http") {
 		return nil, "", false
 	}
 	origin, valid := httpsURL("https://" + authority)
 	if !valid || origin.ForceQuery || origin.RawQuery != "" {
 		return nil, "", false
 	}
+	origin.Scheme = scheme
 	return origin, "/" + rest, true
 }
 
@@ -174,6 +176,10 @@ func localUploadURL(raw, requestPath, basePath, route, number string) bool {
 	}
 	if requestPath == literal+separator+query {
 		return true
+	}
+	// A TLS-terminating proxy can cause an HTTP receipt. PutFile still uses the configured HTTPS endpoint.
+	if address, isHTTP := strings.CutPrefix(raw, "http://"); isHTTP {
+		raw = "https://" + address
 	}
 	target, ok := httpsURL(raw)
 	return ok && target.RawQuery == query &&

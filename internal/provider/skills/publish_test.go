@@ -67,6 +67,7 @@ func TestPublishRevisionContract(t *testing.T) {
 	}{
 		{"signed", "", []string{"actor", "skill", "list", "create", "version", "put", "version", "finalize", "version"}},
 		{"local", "", []string{"actor", "skill", "list", "create", "version", "put", "version", "finalize", "version"}},
+		{"proxy", "", []string{"actor", "skill", "list", "create", "version", "put", "version", "finalize", "version"}},
 		{"occupied", "already exists", []string{"actor", "skill", "list"}},
 		{"incomplete", "complete version list", []string{"actor", "skill", "list"}},
 		{"collision", "HTTP 409", []string{"actor", "skill", "list", "create"}},
@@ -76,6 +77,9 @@ func TestPublishRevisionContract(t *testing.T) {
 		{"missing target", "exactly one upload target", []string{"actor", "skill", "list", "create"}},
 		{"expired target", "invalid, duplicate, or expired upload target", []string{"actor", "skill", "list", "create"}},
 		{"foreign Hub target", "does not identify the expected signed draft file", []string{"actor", "skill", "list", "create"}},
+		{"HTTP foreign Hub target", "the Hub returned an invalid, duplicate, or expired upload target", []string{"actor", "skill", "list", "create"}},
+		{"HTTP port 80 target", "the Hub returned an invalid, duplicate, or expired upload target", []string{"actor", "skill", "list", "create"}},
+		{"HTTP signed target", "the Hub returned an invalid, duplicate, or expired upload target", []string{"actor", "skill", "list", "create"}},
 		{"foreign signed target", "does not identify the expected signed draft file", []string{"actor", "skill", "list", "create"}},
 		{"expired signed target", "does not identify the expected signed draft file", []string{"actor", "skill", "list", "create"}},
 		{"wrong signed path", "does not identify the expected signed draft file", []string{"actor", "skill", "list", "create"}},
@@ -127,6 +131,7 @@ func TestPublishChecksPinnedUploadTargetEncodingAndScope(t *testing.T) {
 	rawQuery := "version=1.2.3%2Bbuild.7"
 	rawLocal := base + hubPath + path + "&" + rawQuery // The literal path already contains '?'.
 	escapedLocal := base + hubPath + "nested/%20space%25%23%3F.txt?" + rawQuery
+	httpLocal := strings.Replace(escapedLocal, "https://", "http://", 1)
 	now := time.Now().UTC()
 	gcsPath := "/" + testBucket + "/" + testStorage + "/1.2.3%2Bbuild.7/nested/%20space%25%23%3F.txt"
 	gcs := "https://storage.googleapis.com" + gcsPath + "?" + fixtureGCSQuery(now)
@@ -137,6 +142,11 @@ func TestPublishChecksPinnedUploadTargetEncodingAndScope(t *testing.T) {
 	}{
 		{"literal local path", rawLocal, true, "local"},
 		{"escaped local path", escapedLocal, true, "local"},
+		{"HTTP literal local path", strings.Replace(rawLocal, "https://", "http://", 1), true, "local"},
+		{"HTTP escaped local path", httpLocal, true, "local"},
+		{"HTTP escaped local path delimiter", strings.Replace(httpLocal, "nested/", "nested%2F", 1), true, ""},
+		{"HTTP local without octet-stream", httpLocal, false, ""},
+		{"HTTP local duplicate query", httpLocal + "&version=2.0.0", true, ""},
 		{"escaped local path delimiter", strings.Replace(escapedLocal, "nested/", "nested%2F", 1), true, ""},
 		{"local without octet-stream", escapedLocal, false, ""},
 		{"local revision changed", strings.Replace(escapedLocal, rawQuery, "version=2.0.0", 1), true, ""},
@@ -357,9 +367,20 @@ func (f *publicationFixture) handle(t *testing.T, w http.ResponseWriter, r *http
 			URL: "https://storage.googleapis.com/" + testBucket + "/" + testStorage + "/1.2.3/SKILL.md?" + fixtureGCSQuery(now),
 		}}
 		switch f.mode {
-		case "local":
-			targets[0].URL = f.server.URL + parent + "/files/SKILL.md?version=1.2.3"
+		case "local", "proxy", "HTTP foreign Hub target", "HTTP port 80 target":
+			origin := f.server.URL
+			switch f.mode {
+			case "proxy":
+				origin = "http://" + r.Host
+			case "HTTP foreign Hub target":
+				origin = "http://foreign.invalid"
+			case "HTTP port 80 target":
+				origin = "http://127.0.0.1:80"
+			}
+			targets[0].URL = origin + parent + "/files/SKILL.md?version=1.2.3"
 			targets[0].Headers = map[string]string{"Content-Type": "application/octet-stream"}
+		case "HTTP signed target":
+			targets[0].URL = strings.Replace(targets[0].URL, "https://", "http://", 1)
 		case "missing target":
 			targets = nil
 		case "expired target":
@@ -397,7 +418,7 @@ func (f *publicationFixture) handle(t *testing.T, w http.ResponseWriter, r *http
 		}
 		if remote && (r.URL.Path != "/"+testBucket+"/"+testStorage+"/1.2.3/SKILL.md" ||
 			r.URL.Query().Get("X-Goog-Signature") != strings.Repeat("ab", 256) || r.Header.Get("Content-Type") != "") ||
-			!remote && (r.URL.Query().Get("version") != "1.2.3" || r.Header.Get("Content-Type") != "application/octet-stream") {
+			!remote && (r.TLS == nil || r.URL.Query().Get("version") != "1.2.3" || r.Header.Get("Content-Type") != "application/octet-stream") {
 			t.Error("invalid upload target query or headers")
 		}
 		f.uploaded = true

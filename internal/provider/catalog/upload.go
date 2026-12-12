@@ -177,10 +177,12 @@ func (row uploadURL) target(base *url.URL, collection, objectID, uploadID, bucke
 	stagingQuery := "uploadId=" + uploadID
 	// The pinned Hub interpolates the logical path in the local URL without
 	// escaping it. Match that literal form before parsing reserved characters.
-	local := row.URL == "https://"+base.Host+"/api/v1"+relative+"?"+stagingQuery
+	// A TLS-terminating proxy can cause an HTTP receipt. PutFile still uses the configured HTTPS endpoint.
+	literal := base.Host + "/api/v1" + relative + "?" + stagingQuery
+	local := row.URL == "https://"+literal || row.URL == "http://"+literal
 	if !local {
 		parsed, err := url.Parse(row.URL)
-		local = err == nil && parsed.Scheme == "https" && parsed.User == nil && !strings.Contains(row.URL, "#") &&
+		local = err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.User == nil && !strings.Contains(row.URL, "#") &&
 			sameOrigin(parsed, base) && (parsed.Path == "/api/v1"+relative || parsed.Path == base.Path+relative) &&
 			parsed.RawQuery == stagingQuery && !strings.Contains(strings.ToLower(parsed.EscapedPath()), "%2f")
 	}
