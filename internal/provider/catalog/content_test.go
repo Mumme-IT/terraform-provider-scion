@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -150,13 +151,20 @@ func newPublicationFixture(t *testing.T, kind catalogKind, mode string) *publica
 					target = strings.Replace(target, "/global/example.", "/global/other.", 1)
 				case "wrong-host":
 					target = strings.Replace(target, storageOrigin, object.URL, 1)
+				case "http-foreign":
+					target = "http://foreign.invalid" + parent + "/files/" + file.path + "?uploadId=" + contentUploadID
+				case "http-port-80":
+					target = "http://127.0.0.1:80" + parent + "/files/" + file.path + "?uploadId=" + contentUploadID
+				}
+				if mode == "proxy" || f.failure == "http-object" {
+					target = "http://" + strings.TrimPrefix(target, "https://")
 				}
 				targets = append(targets, map[string]any{"path": file.path, "method": "PUT", "expires": expires, "url": target, "headers": headers})
 			}
 			fixtureBody(t, r, map[string]any{"files": requested})
 			fixtureJSON(t, w, http.StatusOK, map[string]any{"uploadId": contentUploadID, "uploadUrls": targets})
 		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, parent+"/files/"):
-			if object != nil || r.URL.RawQuery != "uploadId="+contentUploadID || r.Header.Get("Content-Type") != "application/octet-stream" {
+			if r.TLS == nil || object != nil || r.URL.RawQuery != "uploadId="+contentUploadID || r.Header.Get("Content-Type") != "application/octet-stream" {
 				t.Error("invalid local staging request")
 			}
 			f.stage(t, w, r, strings.TrimPrefix(r.URL.Path, parent+"/files/"))
@@ -299,7 +307,7 @@ func assertNoTransferData(t *testing.T, output string) {
 
 func TestTerraformPublishCatalogContent(t *testing.T) {
 	for _, kind := range []catalogKind{templateKind, harnessConfigKind} {
-		for _, mode := range []string{"local", "object"} {
+		for _, mode := range []string{"local", "proxy", "object"} {
 			t.Run(kind.typeName()+"/"+mode, func(t *testing.T) {
 				f := newPublicationFixture(t, kind, mode)
 				f.mu.Lock()
@@ -370,6 +378,9 @@ func TestTerraformCatalogPublicationFailures(t *testing.T) {
 		{"header", "object", harnessConfigKind, 0, 0, []string{"invalid catalog upload target"}},
 		{"wrong-object", "object", templateKind, 0, 0, []string{"invalid catalog upload target"}},
 		{"wrong-host", "object", templateKind, 0, 0, []string{"invalid catalog upload target"}},
+		{"http-foreign", "local", templateKind, 0, 0, []string{"invalid catalog upload target"}},
+		{"http-port-80", "local", templateKind, 0, 0, []string{"invalid catalog upload target"}},
+		{"http-object", "object", templateKind, 0, 0, []string{"invalid catalog upload target"}},
 		{"redirect", "local", templateKind, 1, 0, []string{"stage catalog file on the Hub", "HTTP 307", "redirect refused"}},
 		{"redirect", "object", harnessConfigKind, 1, 0, []string{"object storage rejected catalog staging (HTTP 307"}},
 		{"storage", "object", harnessConfigKind, 1, 0, []string{"object storage rejected catalog staging (HTTP 400"}},
@@ -395,6 +406,53 @@ func TestTerraformCatalogPublicationFailures(t *testing.T) {
 			assertNoTransferData(t, output)
 			assertCatalogState(t, f.tf.mustRun("show", "-json"), `"content_published":false`)
 			f.checkCounts(1, 1, tc.stages, tc.finalizations)
+		})
+	}
+}
+
+func TestCatalogHTTPReceiptRequiresHubLocalStaging(t *testing.T) {
+	const object = "hubs/fixture/templates/global/example." + templateID
+	const hub = "http://hub.invalid"
+	const route = "/api/v1/templates/" + templateID + "/files/"
+	const query = "?uploadId=" + contentUploadID
+	const rawPath = "nested/ space%.txt"
+	const escapedPath = "nested/%20space%25.txt"
+	now := time.Now().UTC()
+	item := catalogItem{StoragePath: object, StorageBucket: storageBucket, Layout: "blobs"}
+	id := catalogID{catalogScope{"global", ""}, templateID}
+	file := manifestFile{Path: rawPath}
+	localHeaders := map[string]string{"Content-Type": "application/octet-stream"}
+	for _, tt := range []struct {
+		name, hubAuthority, target string
+		headers                    map[string]string
+		accept                     bool
+	}{
+		{"literal path", "hub.invalid", hub + route + rawPath + query, localHeaders, true},
+		{"escaped path", "hub.invalid", hub + route + escapedPath + query, localHeaders, true},
+		{"explicit nondefault port", "127.0.0.1:42123", "http://127.0.0.1:42123" + route + rawPath + query, localHeaders, true},
+		{"explicit port 80", "hub.invalid", hub + ":80" + route + escapedPath + query, localHeaders, false},
+		{"foreign host", "hub.invalid", "http://foreign.invalid" + route + escapedPath + query, localHeaders, false},
+		{"unexpected header", "hub.invalid", hub + route + escapedPath + query, map[string]string{"Authorization": "unexpected"}, false},
+		{"escaped separator", "hub.invalid", hub + route + "nested%2f%20space%25.txt" + query, localHeaders, false},
+		{"userinfo", "hub.invalid", "http://user@hub.invalid" + route + escapedPath + query, localHeaders, false},
+		{"fragment", "hub.invalid", hub + route + escapedPath + query + "#fragment", localHeaders, false},
+		{"wrong path", "hub.invalid", hub + route + "other/" + escapedPath + query, localHeaders, false},
+		{"extra query", "hub.invalid", hub + route + escapedPath + query + "&other=1", localHeaders, false},
+		{"signed object", "hub.invalid", "http://storage.googleapis.com/" + storageBucket + "/" + object + ".staging/" +
+			contentUploadID + "/" + escapedPath + "?" + storageQuery(now), nil, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			receipt := uploadReceipt{ID: contentUploadID, URLs: []uploadURL{{
+				Path: file.Path, URL: tt.target, Method: http.MethodPut, Headers: tt.headers, Expires: now.Add(time.Minute),
+			}}}
+			targets, err := receipt.targets("https://"+tt.hubAuthority+"/api/v1", "templates", id, item, []manifestFile{file})
+			if !tt.accept {
+				if !errors.Is(err, errInvalidCatalogTarget) {
+					t.Fatalf("expected invalid catalog upload target, got %v", err)
+				}
+			} else if target, ok := targets[file.Path]; err != nil || !ok || target.remote != nil {
+				t.Fatalf("expected local catalog upload target, got %v", err)
+			}
 		})
 	}
 }
